@@ -1,6 +1,7 @@
 from collections import defaultdict
 from datetime import datetime
 from itertools import permutations
+import random
 from typing import List
 
 from app.database import get_conn
@@ -126,7 +127,7 @@ def _build_pairings(team_names, games_per_team):
     ]
 
 
-def _schedule_pairings_into_rounds(pairings, team_names, court_ids):
+def _greedy_rounds(pairings, team_names, court_ids):
     """Verteilt eine flache Paarungsliste auf aufeinanderfolgende Runden (eine
     Runde = maximal len(court_ids) gleichzeitige Spiele), unter Vermeidung von
     zwei Spielen in Folge fuer dasselbe Team und mit moeglichst stabiler
@@ -193,6 +194,63 @@ def _schedule_pairings_into_rounds(pairings, team_names, court_ids):
 
     return rounds
 
+
+_PACKING_ATTEMPTS = 300
+
+
+def _rounds_quality(rounds):
+    """Bewertung einer Rundenaufteilung, kleiner ist besser: zuerst die Zahl
+    der Runden (jede Runde ist ein Zeitfenster), dann wie oft ein Team zwei
+    Runden direkt hintereinander spielt."""
+    consecutive = 0
+    last_round = {}
+    for round_index, round_assignments in enumerate(rounds):
+        for _court_id, team_a, team_b, _gruppe in round_assignments:
+            for team in (team_a, team_b):
+                if last_round.get(team) == round_index - 1:
+                    consecutive += 1
+                last_round[team] = round_index
+    return (len(rounds), consecutive)
+
+
+def _schedule_pairings_into_rounds(pairings, team_names, court_ids):
+    """Wie _greedy_rounds, aber die Runden werden moeglichst voll gemacht.
+
+    Die Greedy-Auswahl vermeidet Spiele direkt hintereinander und laesst dabei
+    gelegentlich Reste uebrig: z. B. 9 Klassen mit je 3 Spielen auf 3 Feldern
+    (12 Spiele) ergaben 5 Runden mit 3/3/3/2/1 Spielen statt 4 voller Runden,
+    sodass ein Feld ab der vierten Runde leer stand. Deshalb wird die
+    Greedy-Auswahl zusaetzlich mit deterministisch gemischter Paarungsreihenfolge
+    wiederholt und die Aufteilung mit den wenigsten Runden (danach den wenigsten
+    Spielen direkt hintereinander) genommen. Die urspruengliche Reihenfolge
+    wird zuerst probiert und nur bei einer echten Verbesserung ersetzt, damit
+    bereits volle Plaene unveraendert bleiben."""
+    best = _greedy_rounds(pairings, team_names, court_ids)
+    if len(pairings) < 2 or not court_ids:
+        return best
+    best_quality = _rounds_quality(best)
+
+    max_per_round = min(len(court_ids), len(set(team_names)) // 2 or 1)
+    games_by_team = defaultdict(int)
+    for team_a, team_b, _gruppe in pairings:
+        games_by_team[team_a] += 1
+        games_by_team[team_b] += 1
+    lower_bound = max(
+        -(-len(pairings) // max_per_round),
+        max(games_by_team.values()),
+    )
+
+    rng = random.Random(len(pairings) * 1000 + len(court_ids))
+    for _ in range(_PACKING_ATTEMPTS):
+        if best_quality == (lower_bound, 0):
+            break
+        shuffled = pairings[:]
+        rng.shuffle(shuffled)
+        candidate = _greedy_rounds(shuffled, team_names, court_ids)
+        quality = _rounds_quality(candidate)
+        if quality < best_quality:
+            best, best_quality = candidate, quality
+    return best
 
 def generate_group_plan(
     competition_id: int,
