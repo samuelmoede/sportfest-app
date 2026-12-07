@@ -9,7 +9,9 @@ Turniermodus "Reine KO-Runde" braucht (ko_runde importiert seinerseits
 schedule_generator_service)."""
 from app.database import get_conn
 from app.services.schedule_generator_service import (
+    PLATZIERUNGSRUNDE,
     group_phase_finished,
+    has_platzierungsrunde_slots,
     has_semifinal_slots,
     semifinals_finished,
 )
@@ -34,6 +36,14 @@ KO_ERROR_MESSAGES = {
         "Das Finale konnte nicht besetzt werden: Ein Halbfinale endete "
         "unentschieden. Bitte den entschiedenen Endstand "
         "(Verlängerung/Elfmeterschießen) eintragen."
+    ),
+    "platzierung_gruppen": (
+        "Die Platzierungsrunde konnte nicht besetzt werden: Es braucht "
+        "mindestens drei gleich große Vorrundengruppen mit Ergebnissen."
+    ),
+    "platzierung_offen": (
+        "Das Finale konnte nicht besetzt werden: Die Platzierungsrunde ist "
+        "noch nicht vollständig beendet."
     ),
     "tabelle_zu_klein": (
         "Das Finale konnte nicht besetzt werden: Die Tabelle der Vorrunde "
@@ -88,6 +98,25 @@ def get_next_phase_action(competition):
     ):
         return None
 
+    if has_platzierungsrunde_slots(competition_id):
+        if platzierungsrunde_finished(competition_id):
+            if _phase_started(competition_id, FINAL_PHASES) or not _has_final_slots(competition_id):
+                return None
+            return {
+                "label": "Finale besetzen",
+                "action": f"/competition/{competition_id}/generate-platzierungsfinale",
+                "hint": "Finale mit dem 1. und 2. der besten Platzierungsgruppe (neu) besetzen.",
+            }
+        if group_phase_finished(competition_id) and not _phase_started(
+            competition_id, (PLATZIERUNGSRUNDE,)
+        ):
+            return {
+                "label": "Platzierungsrunde besetzen",
+                "action": f"/competition/{competition_id}/generate-platzierungsrunde",
+                "hint": "Gruppenerste, -zweite und -dritte in ihre Platzierungsgruppen (neu) eintragen.",
+            }
+        return None
+
     if has_semifinal_slots(competition_id):
         if semifinals_finished(competition_id):
             if _phase_started(competition_id, FINAL_PHASES):
@@ -116,6 +145,34 @@ def get_next_phase_action(competition):
             "hint": "Finale und Spiel um Platz 3 anhand der Tabelle (neu) besetzen.",
         }
     return None
+
+
+UEBERSCHREIBEN_PHASEN = ("Halbfinale", "Finale", PLATZIERUNGSRUNDE)
+
+
+def ueberschreiben_aktion(competition_id: int, phase: str) -> str:
+    """Besetzen-Aktion, die nach der Sicherheitsabfrage (Ergebnisse werden
+    ueberschrieben) erneut abgeschickt wird."""
+    if phase == "Halbfinale":
+        return f"/competition/{competition_id}/generate-semifinals"
+    if phase == PLATZIERUNGSRUNDE:
+        return f"/competition/{competition_id}/generate-platzierungsrunde"
+    if has_platzierungsrunde_slots(competition_id):
+        return f"/competition/{competition_id}/generate-platzierungsfinale"
+    if has_semifinal_slots(competition_id):
+        return f"/competition/{competition_id}/generate-finals"
+    return f"/competition/{competition_id}/generate-finals-from-table"
+
+
+def platzierungsrunde_finished(competition_id: int) -> bool:
+    with get_conn() as conn:
+        row = conn.execute("""
+            SELECT COUNT(*) AS n,
+                   SUM(CASE WHEN status = 'beendet' THEN 1 ELSE 0 END) AS fertig
+            FROM slots
+            WHERE competition_id = ? AND slot_typ = 'Spiel' AND phase = ?
+        """, (competition_id, PLATZIERUNGSRUNDE)).fetchone()
+    return row["n"] > 0 and row["n"] == row["fertig"]
 
 
 def _has_final_slots(competition_id: int) -> bool:

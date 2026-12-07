@@ -327,6 +327,123 @@ def halbfinal_paarungen(tabellen):
         (uebrige[0][1]["team_id"], uebrige[1][1]["team_id"], hf2),
     ]
 
+PLATZIERUNGSRUNDE = "Platzierungsrunde"
+
+
+def platzierungs_gruppen(gruppen_groessen):
+    """Gruppen der Platzierungsrunde aus den Vorrundengruppen
+    ({gruppe: anzahl teams}). Moeglich ab drei gleich grossen Gruppen: die
+    Gruppenersten spielen in "Plaetze 1–3", die Zweiten in "Plaetze 4–6"
+    usw. (bei 3 Gruppen a 3). Gibt [(name, rang_index), ...] oder None."""
+    groessen = set(gruppen_groessen.values())
+    anzahl = len(gruppen_groessen)
+    if anzahl < 3 or len(groessen) != 1:
+        return None
+    groesse = groessen.pop()
+    if groesse < 2:
+        return None
+    return [
+        (f"Plätze {rang * anzahl + 1}–{(rang + 1) * anzahl}", rang)
+        for rang in range(groesse)
+    ]
+
+
+def platzierungs_reihenfolge(anzahl):
+    """Spielreihenfolge innerhalb einer Platzierungsgruppe (Indizes der
+    Vorrundengruppen) - dieselbe Reihenfolge beim Anlegen der Platzhalter
+    und beim Besetzen."""
+    if anzahl == 3:
+        return [(0, 1), (0, 2), (1, 2)]
+    return [(i, j) for i in range(anzahl) for j in range(i + 1, anzahl)]
+
+
+def platzierungsrunde_platzhalter(gruppen_groessen):
+    """Platzhalter-Spiele der Platzierungsrunde, runde-weise: jede Runde hat
+    ein Spiel je Platzierungsgruppe. Gibt eine Liste von Runden (Listen von
+    dicts mit phase/gruppe/note) zurueck, leer wenn nicht moeglich."""
+    pgruppen = platzierungs_gruppen(gruppen_groessen)
+    if not pgruppen:
+        return []
+    namen = sorted(gruppen_groessen)
+    runden = []
+    for i, j in platzierungs_reihenfolge(len(namen)):
+        runde = []
+        for pname, rang in pgruppen:
+            runde.append({
+                "team_a": None, "team_b": None, "phase": PLATZIERUNGSRUNDE, "gruppe": pname,
+                "note": f"{rang + 1}. Gruppe {namen[i]} gegen {rang + 1}. Gruppe {namen[j]}",
+                "feld": None,
+            })
+        runden.append(runde)
+    return runden
+
+
+def platzierungsrunde_paarungen(tabellen, slots_je_gruppe):
+    """Besetzung der Platzierungsrunde aus den Vorrundentabellen
+    ({gruppe: sortierte rows}). slots_je_gruppe: {platzierungsgruppe: [slot,
+    ...] in Spielreihenfolge}. Gibt [(slot_id, team_a_id, team_b_id, notiz)]
+    zurueck oder None, wenn die Tabellen nicht vollstaendig sind."""
+    namen = sorted(tabellen)
+    groessen = {g: len(tabellen[g]) for g in namen}
+    pgruppen = platzierungs_gruppen(groessen)
+    if not pgruppen:
+        return None
+    reihenfolge = platzierungs_reihenfolge(len(namen))
+    ergebnis = []
+    for pname, rang in pgruppen:
+        teams = [tabellen[g][rang] for g in namen]
+        for slot, (i, j) in zip(slots_je_gruppe.get(pname, []), reihenfolge):
+            note = (
+                f"{pname}: {rang + 1}. Gruppe {namen[i]} ({teams[i]['team']}) gegen "
+                f"{rang + 1}. Gruppe {namen[j]} ({teams[j]['team']})"
+            )
+            ergebnis.append((slot["id"], teams[i]["team_id"], teams[j]["team_id"], note))
+    return ergebnis
+
+
+def platzierungs_endspiel_phase(name):
+    """Endspiel einer Platzierungsgruppe: "Plätze 1–3" -> "Finale",
+    "Plätze 4–6" -> "Spiel um Platz 4" usw."""
+    start = platzierungsgruppe_start(name)
+    if start is None:
+        return None
+    return "Finale" if start == 1 else f"Spiel um Platz {start}"
+
+
+def platzierungs_endspiel_platzhalter(gruppen_namen, feld_anzahl):
+    """Endspiele 1. gegen 2. je Platzierungsgruppe, alle in einer letzten
+    Runde. Mit nur einem Feld nur das Finale."""
+    namen = list(gruppen_namen) if feld_anzahl > 1 else list(gruppen_namen)[:1]
+    return [
+        {"team_a": None, "team_b": None, "phase": platzierungs_endspiel_phase(name), "gruppe": name,
+         "note": f"1. gegen 2. der Gruppe {name}", "feld": None}
+        for name in namen
+    ]
+
+
+def platzierungs_endspiele(competition_id: int):
+    """Finale und Spiele um Platz 4, 7 ... nach einer Platzierungsrunde
+    (erkennbar an der Platzierungsgruppe in slots.gruppe)."""
+    with get_conn() as conn:
+        rows = conn.execute("""
+            SELECT * FROM slots
+            WHERE competition_id = ? AND slot_typ = 'Spiel'
+              AND (phase = 'Finale' OR phase LIKE 'Spiel um Platz %')
+              AND gruppe LIKE 'Plätze %'
+            ORDER BY startzeit, court_id, id
+        """, (competition_id,)).fetchall()
+    return [row for row in rows if platzierungs_endspiel_phase(row["gruppe"]) == row["phase"]]
+
+
+def platzierungsgruppe_start(name):
+    """Erster Platz einer Platzierungsgruppe aus ihrem Namen ("Plätze 4–6"
+    -> 4), None bei fremden Namen."""
+    try:
+        return int(str(name).split(" ", 1)[1].split("–", 1)[0])
+    except (IndexError, ValueError):
+        return None
+
+
 _PACKING_ATTEMPTS = 300
 
 
@@ -935,6 +1052,15 @@ def group_phase_finished(competition_id: int):
     return total > 0 and unfinished == 0
 
 
+def has_platzierungsrunde_slots(competition_id: int) -> bool:
+    with get_conn() as conn:
+        row = conn.execute("""
+            SELECT COUNT(*) AS n FROM slots
+            WHERE competition_id = ? AND slot_typ = 'Spiel' AND phase = ?
+        """, (competition_id, PLATZIERUNGSRUNDE)).fetchone()
+    return row["n"] > 0
+
+
 def has_semifinal_slots(competition_id: int) -> bool:
     """True, wenn fuer diesen Wettbewerb Halbfinale-Platzhalter existieren -
     Signal dafuer, dass der Spielplan auf dem Zwei-Gruppen-Schema
@@ -983,6 +1109,8 @@ def get_already_played_ko_targets(competition_id: int, phase: str):
     Sicherheitsabfrage vor dem Überschreiben durch eine Neu-Besetzung."""
     if phase == "Halbfinale":
         target_phases = ("Halbfinale",)
+    elif phase == PLATZIERUNGSRUNDE:
+        target_phases = (PLATZIERUNGSRUNDE,)
     else:
         target_phases = ("Finale", "Spiel um Platz 3", "Kleines Finale", "Platzierung")
 
@@ -1016,9 +1144,11 @@ def get_next_phase_names(phase: str):
     """Welche Phase(n) auf `phase` aufbauen (deren Besetzung von `phase`
     abhängt). Leer, wenn `phase` eine Endphase ist (Finale/Platz 3)."""
     if phase == "Gruppenphase":
-        return ("Halbfinale",)
+        return ("Halbfinale", PLATZIERUNGSRUNDE)
     if phase == "Halbfinale":
         return ("Finale", "Spiel um Platz 3", "Kleines Finale", "Platzierung")
+    if phase == PLATZIERUNGSRUNDE:
+        return ("Finale",)
     return ()
 
 

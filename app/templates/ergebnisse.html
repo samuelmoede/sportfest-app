@@ -467,6 +467,10 @@ document.querySelectorAll("[data-six-card]").forEach(card => {
         <strong>
             {% if phase_ready_prompt.phase == "Halbfinale" %}
             Die Gruppenphase ist vollständig gespeichert.
+            {% elif phase_ready_prompt.phase == "Platzierungsrunde" %}
+            Die Vorrunde ist vollständig gespeichert.
+            {% elif phase_ready_prompt.nach_platzierung %}
+            Die Platzierungsrunde ist vollständig gespeichert.
             {% elif phase_ready_prompt.from_table %}
             Die Vorrunde ist vollständig gespeichert.
             {% else %}
@@ -476,6 +480,10 @@ document.querySelectorAll("[data-six-card]").forEach(card => {
         <p class="muted">
             {% if phase_ready_prompt.phase == "Halbfinale" %}
             Sollen die Halbfinal-Paarungen jetzt anhand der Gruppentabellen besetzt werden?
+            {% elif phase_ready_prompt.phase == "Platzierungsrunde" %}
+            Sollen Gruppenerste, -zweite und -dritte jetzt in ihre Platzierungsgruppen eingetragen werden?
+            {% elif phase_ready_prompt.nach_platzierung %}
+            Soll das Finale jetzt mit dem 1. und 2. der besten Platzierungsgruppe besetzt werden?
             {% elif phase_ready_prompt.from_table %}
             Sollen Finale und Spiel um Platz 3 jetzt anhand der Tabelle besetzt werden?
             {% else %}
@@ -637,7 +645,7 @@ document.querySelectorAll("[data-six-card]").forEach(card => {
                         {%- elif s.phase in ("Spiel um Platz 3", "Kleines Finale", "Platzierung") -%}
                             Spiel um Platz 3
                         {%- else -%}
-                            {{ s.phase }}
+                            {% if s.phase == "Platzierungsrunde" and s.gruppe %}{{ s.gruppe }}{% else %}{{ s.phase }}{% endif %}
                         {%- endif -%}
                     </span>
                     {% endif %}
