@@ -605,7 +605,8 @@
                         <label><input type="checkbox" name="wb_ko_{{ feld }}_{{ i }}" value="1" {% if ko[feld] %}checked{% endif %}> {{ label }}</label>
                         {% endfor %}
                     </div>
-                    {% if ko.halbfinale %}<p class="muted" style="margin: 4px 0 0;">{% if wb.teams|length == 9 and pwb.hat_gruppen %}3 Gruppen à 3: Halbfinale mit den 3 Gruppensiegern und dem besten Gruppenzweiten.{% elif pwb.hat_gruppen %}2 Gruppen: Halbfinale 1. A gegen 2. B und 1. B gegen 2. A.{% else %}Keine Gruppen: Halbfinale Platz 1 gegen 4 und 2 gegen 3 der Tabelle.{% endif %}</p>{% endif %}
+                    {% if pwb.gruppenspiele_je_team %}<p class="muted" style="margin: 4px 0 0;">3 Gruppen à 3: jede Klasse spielt <strong>{{ pwb.gruppenspiele_je_team }} Gruppenspiele</strong>{% if pwb.gruppenspiele_je_team == 4 %} (Hin- und Rückrunde){% endif %}. In einer 3er-Gruppe gehen nur 2 (bei „Spiele je Team“ 1–2) oder 4 (ab 3) für alle gleich auf.</p>{% endif %}
+                    {% if ko.halbfinale %}<p class="muted" style="margin: 4px 0 0;">{% if wb.teams|length == 9 and pwb.hat_gruppen %}Halbfinale mit den 3 Gruppensiegern und dem besten Gruppenzweiten.{% elif pwb.hat_gruppen %}2 Gruppen: Halbfinale 1. A gegen 2. B und 1. B gegen 2. A.{% else %}Keine Gruppen: Halbfinale Platz 1 gegen 4 und 2 gegen 3 der Tabelle.{% endif %}</p>{% endif %}
                     </div>
                     {% endif %}
             </li>

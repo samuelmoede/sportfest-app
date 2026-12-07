@@ -119,7 +119,7 @@ class UebernehmenNeunKlassenTest(unittest.TestCase):
             entwurf_id = es.erstelle_entwurf(conn, daten)
             plan = plane(conn, daten, es.lade_stammdaten(conn))
             info = plan["block_ergebnisse"][block["id"]]["runden_info"]
-            self.assertEqual((info["kapazitaet"], info["geplant"], info["ko_runden"]), (9, 5, 2))
+            self.assertEqual((info["kapazitaet"], info["geplant"], info["ko_runden"]), (9, 8, 2))
             version = es.lade_entwurf(conn, entwurf_id)["version"]
             es.uebernehmen(conn, entwurf_id, version, plane)
             rows = conn.execute(

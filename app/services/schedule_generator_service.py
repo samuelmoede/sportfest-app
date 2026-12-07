@@ -89,6 +89,16 @@ def _assign_courts_for_round(round_selections, court_ids, last_court_by_team):
     return list(zip(best_combo, round_selections))
 
 
+def gruppenspiele_je_team(team_count, games_per_team):
+    """Gruppenspiele je Team bei den festen Gruppen-Sonderfaellen, sonst
+    None. 9 Teams = 3 Gruppen a 3: 2 Spiele (einfach) oder ab 3
+    gewuenschten Spielen 4 (Hin- und Rueckrunde) - 3 oder 5 Spiele gehen in
+    einer 3er-Gruppe nicht fuer alle gleich auf."""
+    if team_count == 9 and games_per_team < team_count - 1:
+        return 2 if games_per_team <= 2 else 4
+    return None
+
+
 def _build_pairings(team_names, games_per_team):
     """Erzeugt die Paarungsliste fuer eine einzelne Gruppe: die hartkodierten
     6er-/7er-Gruppen-Sonderfaelle bei games_per_team == 2, sonst das faire
@@ -109,19 +119,26 @@ def _build_pairings(team_names, games_per_team):
         ]
 
     if len(team_names) == 9 and games_per_team < len(team_names) - 1:
-        # Drei Gruppen a 3, jeder gegen jeden in der Gruppe (2 Spiele je
-        # Team). Nicht bei echtem "jeder gegen jeden" (games_per_team >= 8). Eine einzige Tabelle ginge bei 9 Teams nie gerecht auf
-        # (ungerade Teamzahl -> Freilos, z. B. 3 Teams mit nur 2 von 3
-        # Spielen). Halbfinale: 3 Gruppensieger + bester Gruppenzweiter
-        # (siehe ko_phase_service.halbfinal_paarungen). Spielreihenfolge
-        # runde-weise, damit jede Runde eine Partie je Gruppe hat.
+        # Drei Gruppen a 3, jeder gegen jeden in der Gruppe. Nicht bei
+        # echtem "jeder gegen jeden" (games_per_team >= 8). Eine einzige
+        # Tabelle ginge bei 9 Teams nie gerecht auf (ungerade Teamzahl ->
+        # Freilos, z. B. 3 Teams mit nur 2 von 3 Spielen). In einer 3er-
+        # Gruppe sind nur 2 Spiele (einfach) oder 4 (Hin- und Rueckrunde)
+        # gerecht: ab 3 gewuenschten Spielen je Team gibt es die Rueckrunde
+        # mit getauschten Seiten (siehe gruppenspiele_je_team). Halbfinale:
+        # 3 Gruppensieger + bester Gruppenzweiter (halbfinal_paarungen).
+        # Spielreihenfolge runde-weise, damit jede Runde eine Partie je
+        # Gruppe hat.
         gruppen = [("A", team_names[0:3]), ("B", team_names[3:6]), ("C", team_names[6:9])]
         reihenfolge = ((0, 1), (0, 2), (1, 2))
-        return [
+        paarungen = [
             (teams[i], teams[j], name)
             for i, j in reihenfolge
             for name, teams in gruppen
         ]
+        if gruppenspiele_je_team(len(team_names), games_per_team) == 4:
+            paarungen += [(b, a, name) for a, b, name in paarungen]
+        return paarungen
 
     if len(team_names) == 6 and games_per_team == 2:
         group_a = team_names[:3]
@@ -822,7 +839,10 @@ def validate_generated_plan(proposed_slots, expected_teams, games_per_team: int)
         if gruppe:
             # In einer Gruppe kann ein Team hoechstens gegen jedes andere
             # Gruppenmitglied spielen (z. B. 9 Teams = 3 Gruppen a 3).
-            expected_games = min(games_per_team, len(teams_by_gruppe[gruppe]) - 1)
+            gruppen_groesse = len(teams_by_gruppe[gruppe])
+            expected_games = min(games_per_team, gruppen_groesse - 1)
+            if gruppen_groesse == 3 and games_per_team >= 3:
+                expected_games = 4  # Hin- und Rueckrunde (gruppenspiele_je_team)
         if actual_games != expected_games:
             warnings.append({
                 "level": "error",

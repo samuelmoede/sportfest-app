@@ -36,6 +36,7 @@ from app.services.schedule_generator_service import (
     _hin_rueckrunde_pairings,
     _jeder_gegen_jeden_pairings,
     _schedule_pairings_into_rounds,
+    gruppenspiele_je_team,
     halbfinal_notizen,
     _split_courts,
 )
@@ -424,6 +425,10 @@ def plane_block(block, eintraege, blocker):
                 ko_optionen(eintrag["wettbewerb"]["einstellungen"]), hat_gruppen, len(eintrag["felder"]) > 1,
             )
             eintrag["wettbewerb"]["hat_gruppen"] = hat_gruppen
+            eintrag["wettbewerb"]["gruppenspiele_je_team"] = gruppenspiele_je_team(
+                len(eintrag["team_names"]),
+                zahl(eintrag["wettbewerb"]["einstellungen"].get("spiele_pro_team"), 2, 1, 20),
+            )
     slots, schritte = takte_block(
         block["start_min"], block["spielzeit"], block["wechselzeit"], gruppen, blocker,
     )

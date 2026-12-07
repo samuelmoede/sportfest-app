@@ -30,7 +30,7 @@ class FeldverteilungTest(unittest.TestCase):
     def test_neun_klassen_drei_gruppen_je_feld_eine_gruppe(self):
         """9 Klassen in der Gruppenphase: 3 Gruppen a 3, 3 volle Runden,
         jede Gruppe bleibt auf ihrem Feld, danach Halbfinale und Finale."""
-        runden = baue_runden("gruppenphase_ko", KLASSEN, [1, 2, 3], 3)
+        runden = baue_runden("gruppenphase_ko", KLASSEN, [1, 2, 3], 2)
         gruppenrunden = [r for r in runden if r[0]["phase"] == "Gruppenphase"]
         self.assertEqual(len(gruppenrunden), 3)
         self.assertTrue(all(len(r) == 3 for r in gruppenrunden))
@@ -75,3 +75,36 @@ class FeldverteilungTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NeunKlassenSpieleJeTeamTest(unittest.TestCase):
+    """Samuel (2026-12-07): "Spiele je Team" 5 kam nicht an. In 3er-Gruppen
+    gehen nur 2 oder 4 Spiele fuer alle gleich auf; ab 3 gibt es die
+    Rueckrunde."""
+
+    def gruppenrunden(self, spiele):
+        runden = baue_runden("gruppenphase_ko", KLASSEN, [1, 2, 3], spiele)
+        return runden, [r for r in runden if r[0]["phase"] == "Gruppenphase"]
+
+    def test_zwei_spiele_einfach(self):
+        _runden, gruppen = self.gruppenrunden(2)
+        self.assertEqual(len(gruppen), 3)
+
+    def test_ab_drei_spielen_hin_und_rueckrunde(self):
+        from app.services.schedule_generator_service import gruppenspiele_je_team
+
+        for spiele in (3, 4, 5):
+            runden, gruppen = self.gruppenrunden(spiele)
+            self.assertEqual(len(gruppen), 6, spiele)
+            zahl = Counter(t for r in gruppen for s in r for t in (s["team_a"], s["team_b"]))
+            self.assertEqual(set(zahl.values()), {4})
+            self.assertEqual(gruppenspiele_je_team(9, spiele), 4)
+            # Rueckrunde mit getauschten Seiten, Gruppe bleibt auf ihrem Feld
+            paare = Counter((s["team_a"], s["team_b"]) for r in gruppen for s in r)
+            self.assertEqual(set(paare.values()), {1})
+            felder = {}
+            for runde in gruppen:
+                for spiel in runde:
+                    felder.setdefault(spiel["gruppe"], set()).add(spiel["feld"])
+            self.assertTrue(all(len(f) == 1 for f in felder.values()))
+            self.assertEqual(len(runden), 8)
