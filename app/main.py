@@ -54,6 +54,7 @@ from app.services.event_status_service import (
     fetch_events_with_competition_counts,
     get_archived_event_ids,
     get_dashboard_event,
+    get_dashboard_event_by_id,
     get_dashboard_standalone_competitions,
     get_upcoming_events,
     normalize_event_statuses,
@@ -1080,11 +1081,20 @@ def get_active_competitions():
         """).fetchall()
 
 
-def fetch_dashboard_data():
+def fetch_dashboard_data(event_id_value=""):
     with get_conn() as conn:
         now = app_now()
         today = now.date()
-        next_event = get_dashboard_event(conn, today)
+        default_event = get_dashboard_event(conn, today)
+        # ?event_id= zeigt eine andere (z.B. kommende, noch nicht aktive)
+        # Veranstaltung nur zum Ansehen - die aktive Veranstaltung bleibt.
+        requested_event = (
+            get_dashboard_event_by_id(conn, event_id_value) if event_id_value else None
+        )
+        next_event = requested_event or default_event
+        event_vorschau = requested_event is not None and (
+            default_event is None or requested_event["id"] != default_event["id"]
+        )
         event_id = next_event["id"] if next_event else None
 
         competitions = [dict(row) for row in conn.execute("""
@@ -1183,6 +1193,7 @@ def fetch_dashboard_data():
         "upcoming": upcoming,
         "ended_count": ended_count,
         "next_event": next_event,
+        "event_vorschau": event_vorschau,
         "schedule_event": schedule_event,
         "standalone_schedule_date": standalone_schedule_date,
         "standalone_schedule_competitions": standalone_schedule_competitions,
@@ -2475,8 +2486,8 @@ def logout(request: Request):
 
 
 @app.get("/")
-def dashboard(request: Request):
-    data = fetch_dashboard_data()
+def dashboard(request: Request, event_id: str = ""):
+    data = fetch_dashboard_data(event_id)
     if data["schedule_event"] and data["schedule_event"]["id"] is not None:
         data["schedule"] = get_day_schedule_for_event(data["schedule_event"]["id"])
     elif data["standalone_schedule_competitions"]:
