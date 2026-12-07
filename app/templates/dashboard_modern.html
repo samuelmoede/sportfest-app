@@ -224,7 +224,7 @@
             </div>
             <div class="modern-event-list">
                 {% for event in additional_upcoming_events %}
-                <a href="/events/{{ event.id }}">
+                <a href="/?ui_theme=modern&amp;event_id={{ event.id }}">
                     <time>{{ event.event_date }}</time>
                     <span>
                         <strong>{{ event.name }}</strong>
