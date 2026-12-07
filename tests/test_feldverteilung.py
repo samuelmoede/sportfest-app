@@ -78,33 +78,57 @@ if __name__ == "__main__":
 
 
 class NeunKlassenSpieleJeTeamTest(unittest.TestCase):
-    """Samuel (2026-12-07): "Spiele je Team" 5 kam nicht an. In 3er-Gruppen
-    gehen nur 2 oder 4 Spiele fuer alle gleich auf; ab 3 gibt es die
-    Rueckrunde."""
+    """Samuel (2026-12-07): "Spiele je Team" muss bei jedem Wert richtig
+    aufgeteilt werden. 9 Klassen: 1-2 = 3 Gruppen a 3; ab 3 eine Tabelle mit
+    verschiedenen Gegnern (ungerade Werte aufgerundet, 9 x ungerade geht
+    nicht auf), Jahrgaenge gemischt, danach Halbfinale aus der Tabelle."""
 
-    def gruppenrunden(self, spiele):
-        runden = baue_runden("gruppenphase_ko", KLASSEN, [1, 2, 3], spiele)
-        return runden, [r for r in runden if r[0]["phase"] == "Gruppenphase"]
+    def test_spielzahlen(self):
+        from app.services.schedule_generator_service import spiele_je_team_neun
 
-    def test_zwei_spiele_einfach(self):
-        _runden, gruppen = self.gruppenrunden(2)
-        self.assertEqual(len(gruppen), 3)
-
-    def test_ab_drei_spielen_hin_und_rueckrunde(self):
-        from app.services.schedule_generator_service import gruppenspiele_je_team
-
-        for spiele in (3, 4, 5):
-            runden, gruppen = self.gruppenrunden(spiele)
-            self.assertEqual(len(gruppen), 6, spiele)
+        erwartet = {1: 2, 2: 2, 3: 4, 4: 4, 5: 6, 6: 6, 7: 8, 8: 8, 9: 8}
+        for spiele, soll in erwartet.items():
+            self.assertEqual(spiele_je_team_neun(9, spiele), soll, spiele)
+            runden = baue_runden("gruppenphase_ko", KLASSEN, [1, 2, 3], spiele)
+            gruppen = [r for r in runden if r[0]["phase"] == "Gruppenphase"]
             zahl = Counter(t for r in gruppen for s in r for t in (s["team_a"], s["team_b"]))
-            self.assertEqual(set(zahl.values()), {4})
-            self.assertEqual(gruppenspiele_je_team(9, spiele), 4)
-            # Rueckrunde mit getauschten Seiten, Gruppe bleibt auf ihrem Feld
-            paare = Counter((s["team_a"], s["team_b"]) for r in gruppen for s in r)
-            self.assertEqual(set(paare.values()), {1})
-            felder = {}
-            for runde in gruppen:
-                for spiel in runde:
-                    felder.setdefault(spiel["gruppe"], set()).add(spiel["feld"])
-            self.assertTrue(all(len(f) == 1 for f in felder.values()))
-            self.assertEqual(len(runden), 8)
+            self.assertEqual(set(zahl.values()), {soll}, spiele)
+            paare = Counter(frozenset((s["team_a"], s["team_b"])) for r in gruppen for s in r)
+            self.assertEqual(set(paare.values()), {1}, spiele)
+            phasen = [s["phase"] for r in runden for s in r if s["phase"] != "Gruppenphase"]
+            self.assertIn("Halbfinale", phasen, spiele)
+
+    def test_vier_gegner_jahrgaenge_gemischt(self):
+        runden = baue_runden("gruppenphase_ko", KLASSEN, [1, 2, 3], 3)
+        gruppen = [r for r in runden if r[0]["phase"] == "Gruppenphase"]
+        self.assertEqual(len(gruppen), 6)  # 18 Spiele auf 3 Feldern
+        for klasse in KLASSEN:
+            gegner = [s["team_b"] if s["team_a"] == klasse else s["team_a"]
+                      for r in gruppen for s in r if klasse in (s["team_a"], s["team_b"])]
+            fremde = [g for g in gegner if g.split("/")[0] != klasse.split("/")[0]]
+            self.assertEqual(len(fremde), 2, (klasse, gegner))
+        hf = [s for r in runden for s in r if s["phase"] == "Halbfinale"]
+        self.assertEqual(hf[0]["note"], "HF1: Platz 1 gegen Platz 4 der Tabelle")
+
+
+class FaireVerteilungAlleTeamzahlenTest(unittest.TestCase):
+    """Jede Team- und Spielzahl: alle Teams gleich viele Spiele (ungerade
+    Teamzahl: gerade Spielzahl), keine doppelte Paarung."""
+
+    def test_alle(self):
+        from app.services.schedule_generator_service import faire_spiele_je_team
+
+        for anzahl in range(3, 13):
+            teams = [f"T{i}" for i in range(anzahl)]
+            for spiele in range(1, 11):
+                paarungen = _build_pairings(teams, spiele)
+                if any(g for _a, _b, g in paarungen):
+                    continue  # feste Gruppen (6, 7, 9 Teams mit 2 Spielen)
+                zahl = Counter(t for a, b, _g in paarungen for t in (a, b))
+                self.assertEqual(len(zahl), anzahl, (anzahl, spiele))
+                self.assertEqual(set(zahl.values()), {faire_spiele_je_team(anzahl, spiele)},
+                                 (anzahl, spiele))
+                paare = Counter(frozenset((a, b)) for a, b, _g in paarungen)
+                self.assertEqual(max(paare.values()), 1, (anzahl, spiele))
+
+

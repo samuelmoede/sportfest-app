@@ -112,14 +112,14 @@ class UebernehmenNeunKlassenTest(unittest.TestCase):
             daten["matrix"] = {"Volleyball": ["11", "12", "13"]}
             daten["zusammenlegungen"] = [{"sportart": "Volleyball", "jahrgaenge": ["11", "12", "13"]}]
             key = es.wettbewerb_key("Volleyball", ["11", "12", "13"])
-            daten["wettbewerbe"] = {key: {"ort": "Turnhalle", "modus": "gruppenphase_ko", "spiele_pro_team": 3,
+            daten["wettbewerbe"] = {key: {"ort": "Turnhalle", "modus": "gruppenphase_ko", "spiele_pro_team": 2,
                                           "ko": {"platz3": False}}}
             block = es.neuer_block(daten, "Turnhalle", [key], "08:20", "11:30")
             block["spielzeit"], block["wechselzeit"] = 15, 5
             entwurf_id = es.erstelle_entwurf(conn, daten)
             plan = plane(conn, daten, es.lade_stammdaten(conn))
             info = plan["block_ergebnisse"][block["id"]]["runden_info"]
-            self.assertEqual((info["kapazitaet"], info["geplant"], info["ko_runden"]), (9, 8, 2))
+            self.assertEqual((info["kapazitaet"], info["geplant"], info["ko_runden"]), (9, 5, 2))
             version = es.lade_entwurf(conn, entwurf_id)["version"]
             es.uebernehmen(conn, entwurf_id, version, plane)
             rows = conn.execute(
