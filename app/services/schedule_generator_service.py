@@ -89,6 +89,53 @@ def _assign_courts_for_round(round_selections, court_ids, last_court_by_team):
     return list(zip(best_combo, round_selections))
 
 
+def faire_spiele_je_team(team_count, games_per_team):
+    """Spiele je Team, die fuer alle gleich aufgehen (ohne Freilos).
+
+    Bei ungerader Teamzahl geht nur eine gerade Spielzahl fuer alle gleich
+    auf (z. B. 9 Teams x 5 Spiele = 45 Teamspiele, also 22,5 Spiele): dann
+    wird auf die naechste gerade Zahl aufgerundet. Hoechstens Teamzahl - 1
+    (jeder gegen jeden)."""
+    if team_count < 2:
+        return 0
+    spiele = max(1, min(games_per_team, team_count - 1))
+    if team_count % 2 == 1 and spiele % 2 == 1:
+        spiele = min(spiele + 1, team_count - 1)
+    return spiele
+
+
+def spiele_je_team_neun(team_count, games_per_team):
+    """Fuer den Hinweis im Assistenten: 9 Teams mit 1-2 Spielen = 3 Gruppen
+    a 3 (2 Spiele), sonst die faire Spielzahl einer gemeinsamen Tabelle.
+    None, wenn nicht 9 Teams."""
+    if team_count != 9:
+        return None
+    if games_per_team <= 2:
+        return 2
+    return faire_spiele_je_team(team_count, games_per_team)
+
+
+def _ungerade_verschiedene_gegner(team_names, spiele):
+    """Ungerade Teamzahl: jedes Team gegen `spiele` (gerade) verschiedene
+    Gegner, ohne Freilos und ohne Wiederholung (Kreis: Position i spielt
+    gegen i +- d fuer jeden Abstand d). Bei 9 Teams werden die Klassen
+    reihum gemischt (11/1, 12/1, 13/1, 11/2, ...); mit den Abstaenden 1 und
+    3 hat dann bei 4 Spielen jede Klasse 2 Gegner aus anderen Jahrgaengen
+    und 2 aus dem eigenen (bei Sortierung nach Jahrgang)."""
+    anzahl = len(team_names)
+    reihe = list(team_names)
+    abstaende = list(range(1, spiele // 2 + 1))
+    if anzahl == 9:
+        reihe = [team_names[block * 3 + i] for i in range(3) for block in range(3)]
+        if spiele == 4:
+            abstaende = [1, 3]
+    return [
+        (reihe[i], reihe[(i + abstand) % anzahl], "")
+        for abstand in abstaende
+        for i in range(anzahl)
+    ]
+
+
 def _build_pairings(team_names, games_per_team):
     """Erzeugt die Paarungsliste fuer eine einzelne Gruppe: die hartkodierten
     6er-/7er-Gruppen-Sonderfaelle bei games_per_team == 2, sonst das faire
@@ -108,13 +155,12 @@ def _build_pairings(team_names, games_per_team):
             (group_b[1], group_b[3], "B"),
         ]
 
-    if len(team_names) == 9 and games_per_team < len(team_names) - 1:
+    if len(team_names) == 9 and games_per_team <= 2:
         # Drei Gruppen a 3, jeder gegen jeden in der Gruppe (2 Spiele je
-        # Team). Nicht bei echtem "jeder gegen jeden" (games_per_team >= 8). Eine einzige Tabelle ginge bei 9 Teams nie gerecht auf
-        # (ungerade Teamzahl -> Freilos, z. B. 3 Teams mit nur 2 von 3
-        # Spielen). Halbfinale: 3 Gruppensieger + bester Gruppenzweiter
-        # (siehe ko_phase_service.halbfinal_paarungen). Spielreihenfolge
-        # runde-weise, damit jede Runde eine Partie je Gruppe hat.
+        # Team). Eine einzige Tabelle ginge mit 2 Spielen auch, die Gruppen
+        # liefern aber ein Halbfinale mit 3 Gruppensiegern + bestem
+        # Gruppenzweiten (halbfinal_paarungen). Spielreihenfolge runde-weise,
+        # damit jede Runde eine Partie je Gruppe hat.
         gruppen = [("A", team_names[0:3]), ("B", team_names[3:6]), ("C", team_names[6:9])]
         reihenfolge = ((0, 1), (0, 2), (1, 2))
         return [
@@ -135,6 +181,13 @@ def _build_pairings(team_names, games_per_team):
             (group_a[1], group_a[2], "A"),
             (group_b[1], group_b[2], "B"),
         ]
+
+    spiele = faire_spiele_je_team(len(team_names), games_per_team)
+    if len(team_names) % 2 == 1 and len(team_names) >= 3 and games_per_team < len(team_names):
+        # Ungerade Teamzahl: das Rundenverfahren braucht ein Freilos, dann
+        # haetten einzelne Teams ein Spiel weniger (z. B. 9 Teams, 3 Spiele:
+        # 3 Teams nur 2). Stattdessen gleich viele verschiedene Gegner.
+        return _ungerade_verschiedene_gegner(team_names, spiele)
 
     return [
         (team_a, team_b, "")
@@ -823,6 +876,8 @@ def validate_generated_plan(proposed_slots, expected_teams, games_per_team: int)
             # In einer Gruppe kann ein Team hoechstens gegen jedes andere
             # Gruppenmitglied spielen (z. B. 9 Teams = 3 Gruppen a 3).
             expected_games = min(games_per_team, len(teams_by_gruppe[gruppe]) - 1)
+        else:
+            expected_games = faire_spiele_je_team(len(expected_teams), games_per_team)
         if actual_games != expected_games:
             warnings.append({
                 "level": "error",
