@@ -431,6 +431,66 @@ def _insert_group_phase_gaps(location_slots):
     return location_slots + gap_slots
 
 
+def _align_location_court_times(location_slots):
+    """Richtet alle Felder eines Ortes zeitlich aneinander aus: Hat ein Feld zu
+    einer Startzeit, die ein anderes Feld desselben Ortes nutzt, keinen Eintrag,
+    bekommt es einen Pause-Platzhalter. _insert_group_phase_gaps tut das nur
+    innerhalb eines Wettbewerbs; spielt ein Wettbewerb nur auf einem Feld (z.B.
+    Jahrgangsfinale 7/8 um 10:45 auf Feld 1), rutschte sonst auf Feld 2/3 das
+    naechste Spiel (11:10) in dieselbe Zeile wie das Finale. Platzhalter nach dem
+    letzten Eintrag eines Feldes entfallen, da sie nichts mehr verschieben."""
+    times_by_court = defaultdict(set)
+    for slot in location_slots:
+        if slot["court_id"] is not None:
+            times_by_court[slot["court_id"]].add(slot["startzeit"])
+    if len(times_by_court) < 2:
+        return location_slots
+
+    # Gleiche Sortierung wie die Feldspalten (Textvergleich "HH:MM").
+    all_times = sorted(
+        {startzeit for times in times_by_court.values() for startzeit in times}
+    )
+    gap_slots = []
+    for court_id, court_times in times_by_court.items():
+        last_time = max(court_times)
+        for startzeit in all_times:
+            if startzeit >= last_time:
+                break
+            if startzeit in court_times:
+                continue
+            gap_slots.append({
+                "id": f"gap-ort-{court_id}-{startzeit}",
+                "competition_id": None,
+                "competition_name": "",
+                "court_id": court_id,
+                "startzeit": startzeit,
+                "slot_typ": "Pause",
+                "is_gap": True,
+            })
+
+    return location_slots + gap_slots
+
+
+def _build_court_time_cells(court_groups):
+    """Legt fuer die Ortsansicht (/spielplan) je Feld eine Zelle pro Startzeit an
+    (group["zellen"], gleiche Reihenfolge wie die zurueckgegebenen Zeitzeilen).
+    Die Vorlage setzt jede Zelle in dieselbe Rasterzeile (CSS subgrid), damit
+    gleiche Uhrzeiten auch bei unterschiedlich hohen Karten (z.B. langer
+    Wettbewerbsname beim Finale) nebeneinander stehen. Eine Zelle ist eine
+    Liste, damit eine versehentliche Doppelbelegung sichtbar bleibt."""
+    zeit_zeilen = sorted({
+        slot["startzeit"]
+        for group in court_groups
+        for slot in group["slots"]
+    })
+    for group in court_groups:
+        by_time = defaultdict(list)
+        for slot in group["slots"]:
+            by_time[slot["startzeit"]].append(slot)
+        group["zellen"] = [by_time.get(startzeit, []) for startzeit in zeit_zeilen]
+    return zeit_zeilen
+
+
 def build_location_print_grid(court_groups):
     """Baut aus den court_groups einer Ortssektion (siehe get_location_schedule_sections)
     ein Zeit-x-Feld-Raster fuer den Aushang-Druck: jede Zeile eine Startzeit, jede
@@ -553,6 +613,7 @@ def get_location_schedule_sections(
     for location in locations:
         timeline = []
         court_groups = []
+        zeit_zeilen = []
         competitions = unslotted_by_location.get(location, [])
 
         if location == NO_SLOT_LOCATION:
@@ -572,6 +633,7 @@ def get_location_schedule_sections(
             ]
             if location_slots:
                 location_slots = _insert_group_phase_gaps(location_slots)
+                location_slots = _align_location_court_times(location_slots)
                 courts = filter_courts_for_location(all_courts, location)
                 grouped = {
                     court["id"]: {"court": court, "slots": []}
@@ -591,6 +653,7 @@ def get_location_schedule_sections(
                     for group in (*grouped.values(), without_court)
                     if group["slots"]
                 ]
+                zeit_zeilen = _build_court_time_cells(court_groups)
 
         has_entries = bool(timeline or court_groups or competitions)
         if has_entries or (
@@ -601,6 +664,7 @@ def get_location_schedule_sections(
                 "location": location,
                 "timeline": timeline,
                 "court_groups": court_groups,
+                "zeit_zeilen": zeit_zeilen,
                 "competitions": competitions,
                 "has_entries": has_entries,
             })
