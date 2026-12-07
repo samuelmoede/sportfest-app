@@ -22,8 +22,9 @@ FINAL_PHASES = ("Finale", "Spiel um Platz 3", "Kleines Finale", "Platzierung")
 # eines stillen Redirects eine verstaendliche Meldung erscheint.
 KO_ERROR_MESSAGES = {
     "keine_gruppen": (
-        "Das Halbfinale konnte nicht besetzt werden: Es gibt keine zwei Gruppen "
-        "A und B mit jeweils mindestens zwei Teams."
+        "Das Halbfinale konnte nicht besetzt werden: Jede Gruppe braucht "
+        "mindestens zwei Teams mit Ergebnis (ohne Gruppen: mindestens vier "
+        "Teams in der Tabelle)."
     ),
     "halbfinale_offen": (
         "Das Finale konnte nicht besetzt werden: Es sind noch nicht beide "

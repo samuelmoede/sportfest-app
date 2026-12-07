@@ -36,6 +36,7 @@ from app.services.schedule_generator_service import (
     _hin_rueckrunde_pairings,
     _jeder_gegen_jeden_pairings,
     _schedule_pairings_into_rounds,
+    halbfinal_notizen,
     _split_courts,
 )
 from app.services.schedule_location_service import natural_sort_key
@@ -92,10 +93,68 @@ def _rr_runden(pairings, team_names, court_ids):
     return runden
 
 
-def baue_runden(modus, team_names, court_ids, spiele_pro_team=2):
+KO_FELDER = ("halbfinale", "finale", "platz3")
+
+
+def ko_optionen(einstellungen):
+    """K.-o.-Haekchen eines Wettbewerbs (Gruppenphase mit Halbfinale/Finale)
+    wie im Entwurf gespeichert: True/False oder None = nicht gesetzt (dann
+    gilt das bisherige Verhalten, siehe ko_effektiv)."""
+    werte = (einstellungen or {}).get("ko") or {}
+    return {key: (None if werte.get(key) is None else bool(werte.get(key))) for key in KO_FELDER}
+
+
+def ko_effektiv(ko, hat_gruppen, mehrere_felder):
+    """Nicht gesetzte Haekchen wie bisher: Halbfinale nur bei echten Gruppen
+    (6, 7 oder 9 Teams), Finale immer, Spiel um Platz 3 nur mit mehreren
+    Feldern."""
+    ko = ko or {}
+    standard = {"halbfinale": hat_gruppen, "finale": True, "platz3": mehrere_felder}
+    return {key: (standard[key] if ko.get(key) is None else bool(ko[key])) for key in KO_FELDER}
+
+
+def _platzhalter(phase, note):
+    return {"team_a": None, "team_b": None, "gruppe": "", "phase": phase, "note": note, "feld": None}
+
+
+def _ko_runden(pairings, team_count, court_ids, ko):
+    """Platzhalter-Runden nach der Gruppenphase gemaess den Haekchen
+    Halbfinale / Finale / Spiel um Platz 3. Mit mehreren Feldern laufen
+    beide Halbfinals bzw. Finale und Spiel um Platz 3 gleichzeitig; mit nur
+    einem Feld bekommt jedes Spiel eine eigene Runde (Spiel um Platz 3 vor
+    dem Finale)."""
+    mehrere_felder = len(court_ids) > 1
+    hat_gruppen = any(gruppe for _a, _b, gruppe in pairings)
+    ko = ko_effektiv(ko, hat_gruppen, mehrere_felder)
+    halbfinale = ko["halbfinale"] and (hat_gruppen or team_count >= 4)
+    runden = []
+    if halbfinale:
+        hf1, hf2 = halbfinal_notizen([gruppe for _a, _b, gruppe in pairings])
+        hf = [_platzhalter("Halbfinale", hf1), _platzhalter("Halbfinale", hf2)]
+        runden.extend([hf] if mehrere_felder else [[spiel] for spiel in hf])
+        finale_note = "Finale: Sieger HF1 gegen Sieger HF2"
+        platz3_note = "Spiel um Platz 3: Verlierer HF1 gegen Verlierer HF2"
+    else:
+        finale_note = "Finale: Platz 1 gegen Platz 2 der Tabelle"
+        platz3_note = "Spiel um Platz 3: Platz 3 gegen Platz 4 der Tabelle"
+    letzte = []
+    if ko["finale"]:
+        letzte.append(_platzhalter("Finale", finale_note))
+    if ko["platz3"] and (halbfinale or team_count >= 4):
+        letzte.append(_platzhalter("Spiel um Platz 3", platz3_note))
+    if mehrere_felder or len(letzte) < 2:
+        if letzte:
+            runden.append(letzte)
+    else:
+        runden.extend([[letzte[1]], [letzte[0]]])
+    return runden
+
+
+def baue_runden(modus, team_names, court_ids, spiele_pro_team=2, ko=None):
     """Runden (Liste von Spielen) fuer einen Wettbewerb. Platzhalter-Spiele
     der K.-o.-Phase haben team_a/team_b None und eine erklaerende Notiz -
-    genau wie im Spielplan-Generator."""
+    genau wie im Spielplan-Generator. ko: Haekchen Halbfinale/Finale/Spiel um
+    Platz 3 (nur Gruppenphase mit Halbfinale/Finale; None = wie bisher)."""
     if len(team_names) < 2 or not court_ids:
         return []
     if modus == "hin_rueckrunde":
@@ -103,26 +162,7 @@ def baue_runden(modus, team_names, court_ids, spiele_pro_team=2):
     if modus == "gruppenphase_ko":
         pairings = _build_pairings(team_names, max(1, spiele_pro_team))
         runden = _rr_runden(pairings, team_names, court_ids)
-        mehrere_felder = len(court_ids) > 1
-        if any(gruppe for _a, _b, gruppe in pairings):
-            hf = [{"team_a": None, "team_b": None, "gruppe": "", "phase": "Halbfinale",
-                   "note": "HF1: 1. Gruppe A gegen 2. Gruppe B", "feld": None}]
-            if mehrere_felder:
-                hf.append({"team_a": None, "team_b": None, "gruppe": "", "phase": "Halbfinale",
-                           "note": "HF2: 1. Gruppe B gegen 2. Gruppe A", "feld": None})
-            runden.append(hf)
-            finale = [{"team_a": None, "team_b": None, "gruppe": "", "phase": "Finale",
-                       "note": "Finale: Sieger HF1 gegen Sieger HF2", "feld": None}]
-            if mehrere_felder:
-                finale.append({"team_a": None, "team_b": None, "gruppe": "", "phase": "Spiel um Platz 3",
-                               "note": "Spiel um Platz 3: Verlierer HF1 gegen Verlierer HF2", "feld": None})
-        else:
-            finale = [{"team_a": None, "team_b": None, "gruppe": "", "phase": "Finale",
-                       "note": "Finale: Platz 1 gegen Platz 2 der Tabelle", "feld": None}]
-            if mehrere_felder:
-                finale.append({"team_a": None, "team_b": None, "gruppe": "", "phase": "Spiel um Platz 3",
-                               "note": "Spiel um Platz 3: Platz 3 gegen Platz 4 der Tabelle", "feld": None})
-        runden.append(finale)
+        runden.extend(_ko_runden(pairings, len(team_names), court_ids, ko))
         return runden
     if modus == "ko_runde":
         rounds = build_ko_rounds(team_names)
@@ -242,6 +282,42 @@ def takte_block(start, spielzeit, wechselzeit, gruppen, blocker):
     return slots, schritte
 
 
+def block_kapazitaet(block, blocker, jahrgaenge):
+    """Wie viele Runden (Spielzeit + Wechselzeit) passen in den Zeitblock,
+    wenn Programmpunkte/Puffer dieser Jahrgaenge freigehalten werden."""
+    start, ende = block.get("start_min"), block.get("ende_min")
+    if start is None or ende is None or ende <= start:
+        return 0
+    relevante = _blocker_fuer(blocker, jahrgaenge)
+    t, anzahl = start, 0
+    while anzahl < 500:
+        t = _naechster_freier_start(t, block["spielzeit"], relevante)
+        if t + block["spielzeit"] > ende:
+            break
+        anzahl += 1
+        t += block["spielzeit"] + block["wechselzeit"]
+    return anzahl
+
+
+def runden_info(block, eintraege, blocker, ergebnis):
+    """Kurzinfo fuer den Assistenten: wie viele Runden passen in den Block,
+    wie viele sind geplant (davon K.-o.-Runden) und wie viele Spiele."""
+    jahrgaenge = sorted({j for e in eintraege for j in e["jahrgaenge"]})
+    phasen_je_schritt = {}
+    for slot in ergebnis["slots"]:
+        phasen_je_schritt.setdefault(slot["start_min"], set()).add(slot["phase"])
+    ko_runden = sum(1 for phasen in phasen_je_schritt.values() if "Gruppenphase" not in phasen)
+    geplant = len(phasen_je_schritt)
+    return {
+        "kapazitaet": block_kapazitaet(block, blocker, jahrgaenge),
+        "geplant": geplant,
+        "ko_runden": ko_runden,
+        "gruppen_runden": geplant - ko_runden,
+        "spiele": len(ergebnis["slots"]),
+        "takt": block["spielzeit"] + block["wechselzeit"],
+    }
+
+
 # ---------------------------------------------------------------------------
 # Gesamtplan
 # ---------------------------------------------------------------------------
@@ -339,7 +415,15 @@ def plane_block(block, eintraege, blocker):
         eintrag["runden"] = baue_runden(
             eintrag["modus"], eintrag["team_names"], eintrag["felder"],
             zahl(eintrag["wettbewerb"]["einstellungen"].get("spiele_pro_team"), 2, 1, 20),
+            ko_optionen(eintrag["wettbewerb"]["einstellungen"]),
         )
+        if eintrag["modus"] == "gruppenphase_ko":
+            # Fuer die Haekchen im Assistenten: was tatsaechlich gilt.
+            hat_gruppen = any(s.get("gruppe") for runde in eintrag["runden"] for s in runde)
+            eintrag["wettbewerb"]["ko_effektiv"] = ko_effektiv(
+                ko_optionen(eintrag["wettbewerb"]["einstellungen"]), hat_gruppen, len(eintrag["felder"]) > 1,
+            )
+            eintrag["wettbewerb"]["hat_gruppen"] = hat_gruppen
     slots, schritte = takte_block(
         block["start_min"], block["spielzeit"], block["wechselzeit"], gruppen, blocker,
     )
@@ -550,6 +634,7 @@ def plane(conn, daten, stamm, belegung=None):
                     + ("." if fits else " (passt auch so nicht ganz, siehe Hinweise).")
                 )
         ergebnis = plane_block(block, block_eintraege, blocker)
+        ergebnis["runden_info"] = runden_info(block, block_eintraege, blocker, ergebnis)
         block_ergebnisse[block["id"]] = ergebnis
         for text in ergebnis["fehler"]:
             hinweise.append(_hinweis(

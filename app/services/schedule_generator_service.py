@@ -1,6 +1,7 @@
 from collections import defaultdict
 from datetime import datetime
 from itertools import permutations
+import random
 from typing import List
 
 from app.database import get_conn
@@ -107,6 +108,21 @@ def _build_pairings(team_names, games_per_team):
             (group_b[1], group_b[3], "B"),
         ]
 
+    if len(team_names) == 9 and games_per_team < len(team_names) - 1:
+        # Drei Gruppen a 3, jeder gegen jeden in der Gruppe (2 Spiele je
+        # Team). Nicht bei echtem "jeder gegen jeden" (games_per_team >= 8). Eine einzige Tabelle ginge bei 9 Teams nie gerecht auf
+        # (ungerade Teamzahl -> Freilos, z. B. 3 Teams mit nur 2 von 3
+        # Spielen). Halbfinale: 3 Gruppensieger + bester Gruppenzweiter
+        # (siehe ko_phase_service.halbfinal_paarungen). Spielreihenfolge
+        # runde-weise, damit jede Runde eine Partie je Gruppe hat.
+        gruppen = [("A", team_names[0:3]), ("B", team_names[3:6]), ("C", team_names[6:9])]
+        reihenfolge = ((0, 1), (0, 2), (1, 2))
+        return [
+            (teams[i], teams[j], name)
+            for i, j in reihenfolge
+            for name, teams in gruppen
+        ]
+
     if len(team_names) == 6 and games_per_team == 2:
         group_a = team_names[:3]
         group_b = team_names[3:6]
@@ -126,7 +142,7 @@ def _build_pairings(team_names, games_per_team):
     ]
 
 
-def _schedule_pairings_into_rounds(pairings, team_names, court_ids):
+def _greedy_rounds(pairings, team_names, court_ids):
     """Verteilt eine flache Paarungsliste auf aufeinanderfolgende Runden (eine
     Runde = maximal len(court_ids) gleichzeitige Spiele), unter Vermeidung von
     zwei Spielen in Folge fuer dasselbe Team und mit moeglichst stabiler
@@ -193,6 +209,127 @@ def _schedule_pairings_into_rounds(pairings, team_names, court_ids):
 
     return rounds
 
+
+def halbfinal_notizen(gruppen):
+    """Notizen der beiden Halbfinal-Platzhalter je nach Gruppenzahl (keine
+    Gruppen = eine gemeinsame Tabelle)."""
+    anzahl = len(set(g for g in gruppen if g))
+    if anzahl == 0:
+        return ("HF1: Platz 1 gegen Platz 4 der Tabelle", "HF2: Platz 2 gegen Platz 3 der Tabelle")
+    if anzahl >= 3:
+        return (
+            "HF1: Bester Gruppensieger gegen besten Zweiten",
+            "HF2: Die anderen zwei Gruppensieger",
+        )
+    return ("HF1: 1. Gruppe A gegen 2. Gruppe B", "HF2: 1. Gruppe B gegen 2. Gruppe A")
+
+
+def _vergleichswert(row):
+    return (row["pkt"], row["diff"], row["plus"])
+
+
+def halbfinal_paarungen(tabellen):
+    """Halbfinal-Paarungen aus den Gruppentabellen ({gruppe: sortierte rows}).
+
+    Keine Gruppen (eine Tabelle, Schluessel ""): Platz 1 gegen 4, 2 gegen 3.
+    Zwei Gruppen (A/B): 1. A gegen 2. B und 1. B gegen 2. A (wie bisher).
+    Drei Gruppen (9 Teams): die drei Gruppensieger und der beste Gruppenzweite
+    ziehen ein. Gruppensieger und -zweite werden gruppenuebergreifend nach
+    Punkten, Differenz und erzielten Punkten/Toren verglichen (bei voelligem
+    Gleichstand entscheidet die Gruppenreihenfolge A, B, C). HF1 = bester
+    Gruppensieger gegen besten Zweiten; kommt der Zweite aus derselben Gruppe,
+    spielt stattdessen der zweitbeste Gruppensieger gegen ihn (kein Wieder-
+    sehen aus der Gruppe). HF2 = die beiden uebrigen Gruppensieger.
+
+    Gibt [(team_a_id, team_b_id, notiz), ...] zurueck oder None, wenn eine
+    Gruppe weniger als zwei Teams (eine Tabelle: weniger als vier) hat."""
+    namen = sorted(tabellen)
+    if len(namen) == 1:
+        tabelle = tabellen[namen[0]]
+        if len(tabelle) < 4:
+            return None
+        hf1, hf2 = halbfinal_notizen([])
+        return [(tabelle[0]["team_id"], tabelle[3]["team_id"], hf1),
+                (tabelle[1]["team_id"], tabelle[2]["team_id"], hf2)]
+    if len(namen) < 2 or any(len(tabellen[g]) < 2 for g in namen):
+        return None
+    if len(namen) == 2:
+        a, b = (tabellen[g] for g in namen)
+        hf1, hf2 = halbfinal_notizen(namen)
+        return [(a[0]["team_id"], b[1]["team_id"], hf1), (b[0]["team_id"], a[1]["team_id"], hf2)]
+
+    def rangfolge(platz):
+        eintraege = [(g, tabellen[g][platz]) for g in namen]
+        # stabil: bei Gleichstand bleibt die Gruppenreihenfolge
+        return sorted(eintraege, key=lambda e: _vergleichswert(e[1]), reverse=True)
+
+    sieger = rangfolge(0)[:3]
+    zweiter_gruppe, zweiter = rangfolge(1)[0]
+    gegner_index = 0 if sieger[0][0] != zweiter_gruppe else 1
+    gegner = sieger[gegner_index]
+    uebrige = [s for i, s in enumerate(sieger) if i != gegner_index]
+    hf1, hf2 = halbfinal_notizen(namen)
+    return [
+        (gegner[1]["team_id"], zweiter["team_id"], hf1),
+        (uebrige[0][1]["team_id"], uebrige[1][1]["team_id"], hf2),
+    ]
+
+_PACKING_ATTEMPTS = 300
+
+
+def _rounds_quality(rounds):
+    """Bewertung einer Rundenaufteilung, kleiner ist besser: zuerst die Zahl
+    der Runden (jede Runde ist ein Zeitfenster), dann wie oft ein Team zwei
+    Runden direkt hintereinander spielt."""
+    consecutive = 0
+    last_round = {}
+    for round_index, round_assignments in enumerate(rounds):
+        for _court_id, team_a, team_b, _gruppe in round_assignments:
+            for team in (team_a, team_b):
+                if last_round.get(team) == round_index - 1:
+                    consecutive += 1
+                last_round[team] = round_index
+    return (len(rounds), consecutive)
+
+
+def _schedule_pairings_into_rounds(pairings, team_names, court_ids):
+    """Wie _greedy_rounds, aber die Runden werden moeglichst voll gemacht.
+
+    Die Greedy-Auswahl vermeidet Spiele direkt hintereinander und laesst dabei
+    gelegentlich Reste uebrig: z. B. 9 Klassen mit je 3 Spielen auf 3 Feldern
+    (12 Spiele) ergaben 5 Runden mit 3/3/3/2/1 Spielen statt 4 voller Runden,
+    sodass ein Feld ab der vierten Runde leer stand. Deshalb wird die
+    Greedy-Auswahl zusaetzlich mit deterministisch gemischter Paarungsreihenfolge
+    wiederholt und die Aufteilung mit den wenigsten Runden (danach den wenigsten
+    Spielen direkt hintereinander) genommen. Die urspruengliche Reihenfolge
+    wird zuerst probiert und nur bei einer echten Verbesserung ersetzt, damit
+    bereits volle Plaene unveraendert bleiben."""
+    best = _greedy_rounds(pairings, team_names, court_ids)
+    if len(pairings) < 2 or not court_ids:
+        return best
+    best_quality = _rounds_quality(best)
+
+    max_per_round = min(len(court_ids), len(set(team_names)) // 2 or 1)
+    games_by_team = defaultdict(int)
+    for team_a, team_b, _gruppe in pairings:
+        games_by_team[team_a] += 1
+        games_by_team[team_b] += 1
+    lower_bound = max(
+        -(-len(pairings) // max_per_round),
+        max(games_by_team.values()),
+    )
+
+    rng = random.Random(len(pairings) * 1000 + len(court_ids))
+    for _ in range(_PACKING_ATTEMPTS):
+        if best_quality == (lower_bound, 0):
+            break
+        shuffled = pairings[:]
+        rng.shuffle(shuffled)
+        candidate = _greedy_rounds(shuffled, team_names, court_ids)
+        quality = _rounds_quality(candidate)
+        if quality < best_quality:
+            best, best_quality = candidate, quality
+    return best
 
 def generate_group_plan(
     competition_id: int,
@@ -276,8 +413,8 @@ def generate_group_plan(
         current_minutes += slot_interval_minutes
 
     if include_ko:
-        # Die hartkodierten 6er-/7er-Sonderfaelle in _build_pairings sind die
-        # einzige Quelle einer echten Zwei-Gruppen-Aufteilung (gruppe "A"/"B");
+        # Die hartkodierten 6er-/7er-/9er-Sonderfaelle in _build_pairings sind
+        # die einzige Quelle echter Gruppen (gruppe "A"/"B", bei 9 auch "C");
         # jedes andere faire Rundenverfahren (_generate_balanced_pairings)
         # liefert durchgehend leere gruppe-Werte. Nur im echten Zwei-Gruppen-
         # Fall ergibt ein zwischengeschaltetes Halbfinale ueberhaupt Sinn -
@@ -287,6 +424,7 @@ def generate_group_plan(
         # hat keine Gruppen und soll Finale/Spiel um Platz 3 direkt aus der
         # Tabelle besetzen koennen).
         has_group_split = any(gruppe for _team_a, _team_b, gruppe in pairings)
+        hf1_note, hf2_note = halbfinal_notizen([gruppe for _a, _b, gruppe in pairings])
 
         if has_group_split:
             hf_time = _minutes_to_clock(current_minutes)
@@ -304,7 +442,7 @@ def generate_group_plan(
                 "team_b_id": "",
                 "team_a": "?",
                 "team_b": "?",
-                "note": "HF1: 1. Gruppe A gegen 2. Gruppe B",
+                "note": hf1_note,
             })
             if len(court_ids) > 1:
                 proposed_slots.append({
@@ -320,7 +458,7 @@ def generate_group_plan(
                     "team_b_id": "",
                     "team_a": "?",
                     "team_b": "?",
-                    "note": "HF2: 1. Gruppe B gegen 2. Gruppe A",
+                    "note": hf2_note,
                 })
             current_minutes += slot_interval_minutes
 
@@ -408,7 +546,7 @@ def _jeder_gegen_jeden_pairings(team_names):
     zu wenig: durch das Freilos braucht eine vollstaendige Rotation dort eine
     Runde mehr, sonst bekommen manche Teams ein Spiel zu wenig (jedes Team
     muss einmal aussetzen). Der uebergebene Wert loest ausserdem nie die 6er-/
-    7er-Sonderfaelle in _build_pairings aus (die greifen nur bei genau 2)."""
+    7er-/9er-Sonderfaelle in _build_pairings aus."""
     games_per_team = len(team_names)
     return _build_pairings(team_names, games_per_team)
 
@@ -666,14 +804,31 @@ def validate_generated_plan(proposed_slots, expected_teams, games_per_team: int)
             if team_id not in (None, ""):
                 group_game_counts[team_id] += 1
 
+    gruppe_by_team = {}
+    teams_by_gruppe = defaultdict(set)
+    for slot in group_games:
+        if not slot["gruppe"]:
+            continue
+        for team_id_key in ("team_a_id", "team_b_id"):
+            team_id = slot[team_id_key]
+            if team_id not in (None, ""):
+                gruppe_by_team[team_id] = slot["gruppe"]
+                teams_by_gruppe[slot["gruppe"]].add(team_id)
+
     for team in expected_teams:
         actual_games = group_game_counts[team["id"]]
-        if actual_games != games_per_team:
+        expected_games = games_per_team
+        gruppe = gruppe_by_team.get(team["id"])
+        if gruppe:
+            # In einer Gruppe kann ein Team hoechstens gegen jedes andere
+            # Gruppenmitglied spielen (z. B. 9 Teams = 3 Gruppen a 3).
+            expected_games = min(games_per_team, len(teams_by_gruppe[gruppe]) - 1)
+        if actual_games != expected_games:
             warnings.append({
                 "level": "error",
                 "message": (
                     f'{team["name"]} erhält {actual_games} statt der geforderten '
-                    f'{games_per_team} Gruppenspiele.'
+                    f'{expected_games} Gruppenspiele.'
                 ),
             })
 
