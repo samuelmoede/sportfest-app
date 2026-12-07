@@ -506,7 +506,16 @@ def create_router(
             {"message": f'Überschneidung mit "{name}" am selben Ort.'}
             for name in conflicts
         ]
-        return JSONResponse({"success": True, "warnings": warnings})
+        # Vorherige Zeiten fuer "Rueckgaengig" im Tagesplan (day_schedule.html).
+        return JSONResponse({
+            "success": True,
+            "warnings": warnings,
+            "vorher": {
+                "start_time": competition["start_time"],
+                "end_time": competition["end_time"],
+            },
+            "nachher": {"start_time": start_value, "end_time": end_value},
+        })
 
     @router.post("/competition/{competition_id}/discipline/create")
     def create_competition_discipline(
