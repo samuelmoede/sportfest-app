@@ -47,6 +47,16 @@
     .wiz-badge.is-show { background: #ede9fe; border-color: #8b5cf6; color: #4c1d95; }
     /* Machbarkeits-Abzeichen: in jedem Schritt, Klick führt zur Vorschau. */
     .wiz-runden { margin: 6px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--surface-soft); border: 1px solid var(--border); font-size: 0.92rem; }
+    .wiz-ablauf { display: grid; gap: 6px; margin: 8px 0 4px; flex-basis: 100%; }
+    .wiz-ablauf-option { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: start; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+    .wiz-ablauf-option input { grid-row: span 3; margin-top: 4px; }
+    .wiz-ablauf-option.is-aktiv { border-color: var(--primary, #2563eb); background: var(--surface-soft); }
+    .wiz-ablauf-titel { font-weight: 600; }
+    .wiz-ablauf-option, .wiz-ablauf-werte, .wiz-ablauf-text { font-weight: 400; }
+    .wiz-ablauf-werte { font-size: 0.92rem; }
+    .wiz-ablauf-text { font-size: 0.88rem; }
+    .wiz-badge.is-ok { background: #dcfce7; color: #166534; }
+    .wiz-badge.is-zu-lang { background: #fee2e2; color: #991b1b; }
     .wiz-runden.is-knapp { background: #fef3c7; border-color: #f59e0b; color: #78350f; }
     .wiz-machbar { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; font-size: 0.85rem; font-weight: 700; text-decoration: none; border: 1px solid; white-space: nowrap; }
     .wiz-machbar.is-ok { background: #dcfce7; border-color: #16a34a; color: #14532d; }
@@ -472,6 +482,74 @@
 
 {# ====================================================================== #}
 {% elif schritt == "zeitplan" %}
+{% macro wb_ablauf(wb, i) %}
+{% set pwb = plan_wbs.get(wb.key) %}
+            <li>
+                <input type="hidden" name="wb_key_{{ i }}" value="{{ wb.key }}">
+                <input type="hidden" name="wb_teams_{{ i }}" value="{{ wb.teams|length }}">
+                <strong>{{ wb.name }}</strong>
+                {% if not (pwb and pwb.ablauf_optionen) %}<span class="wiz-badge">{{ modus_label(wb) }}{% if wb.einstellungen.modus_quelle == "vorlage" %} · aus Vorlage{% endif %}</span>{% endif %}
+                {% if pwb and pwb.modus_begruendung %}<span class="muted">{{ pwb.modus_begruendung }}</span>{% endif %}
+                {% if pwb and pwb.ablauf_optionen %}
+                <input type="hidden" name="wb_ablauf_vorher_{{ i }}" value="{{ pwb.ablauf_aktuell or '' }}">
+                <div class="wiz-ablauf" role="radiogroup" aria-label="Spielablauf {{ wb.name }}">
+                    {% for o in pwb.ablauf_optionen %}
+                    <label class="wiz-ablauf-option {% if o.key == pwb.ablauf_aktuell %}is-aktiv{% endif %}">
+                        <input type="radio" name="wb_ablauf_{{ i }}" value="{{ o.key }}" {% if o.key == pwb.ablauf_aktuell %}checked{% endif %} onchange="this.form.requestSubmit()">
+                        <span class="wiz-ablauf-titel">{{ o.titel }}</span>
+                        <span class="wiz-ablauf-werte">{{ o.spiele }} · {{ o.runden }} Runden · Ende {{ o.ende }}
+                            <span class="wiz-badge {% if o.passt %}is-ok{% else %}is-zu-lang{% endif %}">{{ "passt" if o.passt else "zu lang" }}</span></span>
+                        <span class="muted wiz-ablauf-text">{{ o.text }}</span>
+                    </label>
+                    {% endfor %}
+                    {% if not pwb.ablauf_aktuell %}<p class="muted" style="margin: 0;">Eigene Einstellung aktiv (siehe Feineinstellung).</p>{% endif %}
+                </div>
+                {% endif %}
+                <details class="wiz-erweitert" {% if experte or (pwb and pwb.ablauf_optionen and not pwb.ablauf_aktuell) %}open{% endif %} style="flex-basis: 100%;">
+                    <summary>Feineinstellung</summary>
+                    <div class="wiz-grid">
+                        <label>Turniermodus
+                            <select name="wb_modus_{{ i }}">
+                                <option value="" {% if not wb.einstellungen.modus %}selected{% endif %}>automatisch (Vorschlag)</option>
+                                {% for key, label in modi.items() %}
+                                {% if key != "hin_rueckrunde" or ist_schulpokal or wb.einstellungen.modus == key %}
+                                <option value="{{ key }}" {% if key == wb.einstellungen.modus %}selected{% endif %}>{{ label }}</option>
+                                {% endif %}
+                                {% endfor %}
+                            </select>
+                        </label>
+                        <label>Spiele je Team (Gruppenphase)<input type="number" min="1" name="wb_spt_{{ i }}" value="{{ wb.einstellungen.spiele_pro_team or 2 }}"></label>
+                    </div>
+                    {% set ko = pwb.ko_effektiv if pwb and pwb.ko_effektiv else none %}
+                    {% if ko %}
+                    <input type="hidden" name="wb_ko_gesendet_{{ i }}" value="1">
+                    <div style="flex-basis: 100%;">
+                    <p class="muted" style="margin: 4px 0;">Nach der Gruppenphase:</p>
+                    <div class="wiz-chips">
+                        {% if ko.platzierungsrunde %}
+                        {% set ko_felder = [("platzierungsrunde", "Platzierungsrunde"), ("finale", "Endspiele (Finale" ~ (", Spiele um Platz 4 und 7" if pwb.felder_anzahl > 1 else "") ~ ")")] %}
+                        {% elif pwb.platzierung_moeglich %}
+                        {% set ko_felder = [("halbfinale", "Halbfinale"), ("finale", "Finale (Platz 1/2)"), ("platz3", "Spiel um Platz 3/4"), ("platzierungsrunde", "Platzierungsrunde statt Halbfinale")] %}
+                        {% else %}
+                        {% set ko_felder = [("halbfinale", "Halbfinale"), ("finale", "Finale (Platz 1/2)"), ("platz3", "Spiel um Platz 3/4")] %}
+                        {% endif %}
+                        {% for feld, label in ko_felder %}
+                        <input type="hidden" name="wb_ko_{{ feld }}_vorher_{{ i }}" value="{{ 1 if ko[feld] else 0 }}">
+                        <label><input type="checkbox" name="wb_ko_{{ feld }}_{{ i }}" value="1" {% if ko[feld] %}checked{% endif %}> {{ label }}</label>
+                        {% endfor %}
+                    </div>
+                    {% set neun = pwb.spiele_je_team_neun %}
+                    {% set eff = pwb.spiele_je_team_effektiv %}
+                    {% if ko.platzierungsrunde %}<p class="muted" style="margin: 4px 0 0;"><strong>Vorrunde</strong> in 3 Gruppen à 3 (z. B. je Jahrgang, nach Klassenname sortiert), jede Klasse 2 Spiele. Danach spielen die drei Gruppenersten, die drei Zweiten und die drei Dritten je in einer eigenen Gruppe noch einmal 2 Spiele gegen gleich starke Gegner (<strong>Plätze 1–3, 4–6, 7–9</strong>). Jede Klasse spielt 4 Spiele{% if ko.finale %}. Zum Schluss {% if pwb.felder_anzahl > 1 %}spielen gleichzeitig der 1. gegen den 2. jeder Gruppe: Finale, Spiel um Platz 4 und Spiel um Platz 7{% else %}spielen der 1. und 2. der Gruppe Plätze 1–3 das Finale{% endif %}{% endif %}.</p>
+                    {% elif neun == 2 %}<p class="muted" style="margin: 4px 0 0;">3 Gruppen à 3: jede Klasse spielt <strong>2 Gruppenspiele</strong>. Ab 3 Spielen je Team gibt es stattdessen eine Tabelle mit verschiedenen Gegnern.</p>
+                    {% elif eff %}<p class="muted" style="margin: 4px 0 0;">Jede Klasse spielt gegen <strong>{{ eff }} verschiedene Gegner</strong>{% if neun %}, Jahrgänge gemischt{% endif %}.{% if eff != pwb.spiele_je_team_gewuenscht %} ({{ pwb.spiele_je_team_gewuenscht }} gewünscht: {% if eff > pwb.spiele_je_team_gewuenscht %}bei {{ wb.teams|length }} Klassen geht nur eine gerade Zahl für alle gleich auf, daher aufgerundet{% else %}mehr als jeder gegen jeden geht nicht{% endif %}.){% endif %}</p>{% endif %}
+                    {% if ko.halbfinale %}<p class="muted" style="margin: 4px 0 0;">{% if wb.teams|length == 9 and pwb.hat_gruppen %}Halbfinale mit den 3 Gruppensiegern und dem besten Gruppenzweiten.{% elif pwb.hat_gruppen %}2 Gruppen: Halbfinale 1. A gegen 2. B und 1. B gegen 2. A.{% else %}Keine Gruppen: Halbfinale Platz 1 gegen 4 und 2 gegen 3 der Tabelle.{% endif %}</p>{% endif %}
+                    </div>
+                    {% endif %}
+                </details>
+            </li>
+{% endmacro %}
+{% set gerendert = namespace(keys=[]) %}
 <section class="panel">
     <div class="section-heading"><h2>Zeitblöcke</h2>{{ modus_schalter("schritt-form") }}</div>
     <p class="muted">Wenige Blöcke mit Ort und Zeitraum, Wettbewerbe per Häkchen zuordnen. Getrennte Wettbewerbe in einem Block teilen sich die Felder, spielen aber nicht gegeneinander.</p>
@@ -488,7 +566,13 @@
                 <label>Ort<select name="block_ort_{{ bid }}">{% for ort in alle_orte %}<option value="{{ ort }}" {% if ort == block.ort %}selected{% endif %}>{{ ort }}</option>{% endfor %}</select></label>
                 <label>von<input type="time" name="block_start_{{ bid }}" value="{{ block.start }}"></label>
                 <label>bis<input type="time" name="block_ende_{{ bid }}" value="{{ block.ende }}"></label>
+                <label>Spielzeit (Min.)<input type="number" min="1" name="block_spielzeit_{{ bid }}" value="{{ block.spielzeit }}"></label>
+                <label>Wechselzeit (Min.)<input type="number" min="0" name="block_wechselzeit_{{ bid }}" value="{{ block.wechselzeit }}"></label>
+                {% if block.wettbewerbe|length > 1 %}
                 <label>Reihenfolge<select name="block_ablauf_{{ bid }}">{% for key, label in ablaeufe.items() %}<option value="{{ key }}" {% if key == block.ablauf %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+                {% else %}
+                <input type="hidden" name="block_ablauf_{{ bid }}" value="{{ block.ablauf }}">
+                {% endif %}
             </div>
             <p class="muted" style="margin: 8px 0 4px;">Wettbewerbe in diesem Block:</p>
             <div class="wiz-chips">
@@ -502,22 +586,22 @@
                 {% endfor %}
             </div>
             {% set ergebnis = plan.block_ergebnisse.get(bid) if plan else none %}
-            {% if ergebnis and ergebnis.ende_min %}<p class="muted" style="margin: 6px 0 0;">Letztes Spiel endet voraussichtlich um <strong>{{ "%02d:%02d"|format(ergebnis.ende_min // 60, ergebnis.ende_min % 60) }}</strong>.</p>{% endif %}
             {% set ri = ergebnis.runden_info if ergebnis else none %}
             {% if ri %}
             <p class="wiz-runden {% if ri.geplant > ri.kapazitaet %}is-knapp{% endif %}">
                 Bei {{ block.spielzeit }} Min. Spielzeit + {{ block.wechselzeit }} Min. Wechsel passen <strong>{{ ri.kapazitaet }} {{ "Runde" if ri.kapazitaet == 1 else "Runden" }}</strong> in {{ block.start }}–{{ block.ende }}.
                 Geplant: <strong>{{ ri.geplant }} {{ "Runde" if ri.geplant == 1 else "Runden" }}</strong> mit {{ ri.spiele }} Spielen{% if ri.ko_runden and ri.gruppen_runden %} ({{ ri.gruppen_runden }} {{ "Vorrunden" if ri.platzierung else "Gruppenrunden" }} + {{ ri.ko_runden }} für {{ "Platzierungsrunde/Finale" if ri.platzierung else "Halbfinale/Finale" }}){% endif %}.
-                {% if ri.geplant > ri.kapazitaet %}Es fehlen {{ ri.geplant - ri.kapazitaet }} {{ "Runde" if ri.geplant - ri.kapazitaet == 1 else "Runden" }}.{% elif ri.kapazitaet > ri.geplant %}Noch {{ ri.kapazitaet - ri.geplant }} {{ "Runde" if ri.kapazitaet - ri.geplant == 1 else "Runden" }} frei.{% else %}Passt genau.{% endif %}
+                {% if ergebnis.ende_min %}Letztes Spiel endet um <strong>{{ "%02d:%02d"|format(ergebnis.ende_min // 60, ergebnis.ende_min % 60) }}</strong>. {% endif %}{% if ri.geplant > ri.kapazitaet %}Es fehlen {{ ri.geplant - ri.kapazitaet }} {{ "Runde" if ri.geplant - ri.kapazitaet == 1 else "Runden" }}.{% elif ri.kapazitaet > ri.geplant %}Noch {{ ri.kapazitaet - ri.geplant }} {{ "Runde" if ri.kapazitaet - ri.geplant == 1 else "Runden" }} frei.{% else %}Passt genau.{% endif %}
             </p>
             {% endif %}
-            <details class="wiz-erweitert" {% if experte %}open{% endif %}>
-                <summary>Erweiterte Einstellungen</summary>
-                <div class="wiz-grid">
-                    <label>Spielzeit (Min.)<input type="number" min="1" name="block_spielzeit_{{ bid }}" value="{{ block.spielzeit }}"></label>
-                    <label>Wechselzeit (Min.)<input type="number" min="0" name="block_wechselzeit_{{ bid }}" value="{{ block.wechselzeit }}"></label>
-                </div>
-            </details>
+            {% set block_wbs = [] %}
+            {% for wb in wettbewerbe if wb.key in block.wettbewerbe and wb.key not in gerendert.keys %}{% set _ = block_wbs.append(wb) %}{% set _ = gerendert.keys.append(wb.key) %}{% endfor %}
+            {% if block_wbs %}
+            <p style="margin: 12px 0 4px;"><strong>Spielablauf</strong></p>
+            <ul class="wiz-wb-list">
+                {% for wb in block_wbs %}{{ wb_ablauf(wb, wettbewerbe.index(wb)) }}{% endfor %}
+            </ul>
+            {% endif %}
             <button type="submit" name="aktion" value="block_loeschen:{{ bid }}" class="secondary">Block entfernen</button>
         </fieldset>
         {% endfor %}
@@ -567,62 +651,15 @@
         {% endfor %}
         <button type="submit" name="aktion" value="show_neu">+ Showspiel</button>
 
-        <h3 style="margin-top: 18px;">Turniermodus</h3>
         <input type="hidden" name="wb_anzahl" value="{{ wettbewerbe|length }}">
+        {% set ohne_block = [] %}
+        {% for wb in wettbewerbe if not wb.key in gerendert.keys %}{% set _ = ohne_block.append(wb) %}{% endfor %}
+        {% if ohne_block %}
+        <h3 style="margin-top: 18px;">Spielablauf (Wettbewerbe ohne Zeitblock)</h3>
         <ul class="wiz-wb-list">
-            {% for wb in wettbewerbe %}
-            {% set i = loop.index0 %}
-            {% set pwb = plan_wbs.get(wb.key) %}
-            <li>
-                <input type="hidden" name="wb_key_{{ i }}" value="{{ wb.key }}">
-                <strong>{{ wb.name }}</strong>
-                <span class="wiz-badge">{{ modus_label(wb) }}{% if wb.einstellungen.modus_quelle == "vorlage" %} · aus Vorlage{% endif %}</span>
-                {% if pwb and pwb.modus_begruendung %}<span class="muted">{{ pwb.modus_begruendung }}</span>{% endif %}
-                <details class="wiz-erweitert" {% if experte %}open{% endif %} style="flex-basis: 100%;">
-                    <summary>Ändern</summary>
-                    <div class="wiz-grid">
-                        <label>Turniermodus
-                            <select name="wb_modus_{{ i }}">
-                                <option value="" {% if not wb.einstellungen.modus %}selected{% endif %}>automatisch (Vorschlag)</option>
-                                {% for key, label in modi.items() %}
-                                {% if key != "hin_rueckrunde" or ist_schulpokal or wb.einstellungen.modus == key %}
-                                <option value="{{ key }}" {% if key == wb.einstellungen.modus %}selected{% endif %}>{{ label }}</option>
-                                {% endif %}
-                                {% endfor %}
-                            </select>
-                        </label>
-                        <label>Spiele je Team (Gruppenphase)<input type="number" min="1" name="wb_spt_{{ i }}" value="{{ wb.einstellungen.spiele_pro_team or 2 }}"></label>
-                    </div>
-                </details>
-                    {% set ko = pwb.ko_effektiv if pwb and pwb.ko_effektiv else none %}
-                    {% if ko %}
-                    <input type="hidden" name="wb_ko_gesendet_{{ i }}" value="1">
-                    <div style="flex-basis: 100%;">
-                    <p class="muted" style="margin: 4px 0;">Nach der Gruppenphase:</p>
-                    <div class="wiz-chips">
-                        {% if ko.platzierungsrunde %}
-                        {% set ko_felder = [("platzierungsrunde", "Platzierungsrunde"), ("finale", "Endspiele (Finale" ~ (", Spiele um Platz 4 und 7" if pwb.felder_anzahl > 1 else "") ~ ")")] %}
-                        {% elif pwb.platzierung_moeglich %}
-                        {% set ko_felder = [("halbfinale", "Halbfinale"), ("finale", "Finale (Platz 1/2)"), ("platz3", "Spiel um Platz 3/4"), ("platzierungsrunde", "Platzierungsrunde statt Halbfinale")] %}
-                        {% else %}
-                        {% set ko_felder = [("halbfinale", "Halbfinale"), ("finale", "Finale (Platz 1/2)"), ("platz3", "Spiel um Platz 3/4")] %}
-                        {% endif %}
-                        {% for feld, label in ko_felder %}
-                        <input type="hidden" name="wb_ko_{{ feld }}_vorher_{{ i }}" value="{{ 1 if ko[feld] else 0 }}">
-                        <label><input type="checkbox" name="wb_ko_{{ feld }}_{{ i }}" value="1" {% if ko[feld] %}checked{% endif %}> {{ label }}</label>
-                        {% endfor %}
-                    </div>
-                    {% set neun = pwb.spiele_je_team_neun %}
-                    {% set eff = pwb.spiele_je_team_effektiv %}
-                    {% if ko.platzierungsrunde %}<p class="muted" style="margin: 4px 0 0;"><strong>Vorrunde</strong> in 3 Gruppen à 3 (z. B. je Jahrgang, nach Klassenname sortiert), jede Klasse 2 Spiele. Danach spielen die drei Gruppenersten, die drei Zweiten und die drei Dritten je in einer eigenen Gruppe noch einmal 2 Spiele gegen gleich starke Gegner (<strong>Plätze 1–3, 4–6, 7–9</strong>). Jede Klasse spielt 4 Spiele{% if ko.finale %}. Zum Schluss {% if pwb.felder_anzahl > 1 %}spielen gleichzeitig der 1. gegen den 2. jeder Gruppe: Finale, Spiel um Platz 4 und Spiel um Platz 7{% else %}spielen der 1. und 2. der Gruppe Plätze 1–3 das Finale{% endif %}{% endif %}.</p>
-                    {% elif neun == 2 %}<p class="muted" style="margin: 4px 0 0;">3 Gruppen à 3: jede Klasse spielt <strong>2 Gruppenspiele</strong>. Ab 3 Spielen je Team gibt es stattdessen eine Tabelle mit verschiedenen Gegnern.</p>
-                    {% elif eff %}<p class="muted" style="margin: 4px 0 0;">Jede Klasse spielt gegen <strong>{{ eff }} verschiedene Gegner</strong>{% if neun %}, Jahrgänge gemischt{% endif %}.{% if eff != pwb.spiele_je_team_gewuenscht %} ({{ pwb.spiele_je_team_gewuenscht }} gewünscht: {% if eff > pwb.spiele_je_team_gewuenscht %}bei {{ wb.teams|length }} Klassen geht nur eine gerade Zahl für alle gleich auf, daher aufgerundet{% else %}mehr als jeder gegen jeden geht nicht{% endif %}.){% endif %}</p>{% endif %}
-                    {% if ko.halbfinale %}<p class="muted" style="margin: 4px 0 0;">{% if wb.teams|length == 9 and pwb.hat_gruppen %}Halbfinale mit den 3 Gruppensiegern und dem besten Gruppenzweiten.{% elif pwb.hat_gruppen %}2 Gruppen: Halbfinale 1. A gegen 2. B und 1. B gegen 2. A.{% else %}Keine Gruppen: Halbfinale Platz 1 gegen 4 und 2 gegen 3 der Tabelle.{% endif %}</p>{% endif %}
-                    </div>
-                    {% endif %}
-            </li>
-            {% endfor %}
+            {% for wb in ohne_block %}{{ wb_ablauf(wb, wettbewerbe.index(wb)) }}{% endfor %}
         </ul>
+        {% endif %}
         {% if plan %}
         <p class="muted">Plan geprüft: {{ plan.anzahl.blockierend }} blockierend, {{ plan.anzahl.warnung }} Warnungen, {{ plan.anzahl.info }} Infos – Details in der Vorschau.</p>
         {% endif %}

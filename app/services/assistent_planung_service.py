@@ -493,6 +493,113 @@ def plane_block(block, eintraege, blocker):
     return {"slots": slots, "schritte": schritte, "ende_min": ende_min, "fehler": fehler, "gruppen": gruppen}
 
 
+def ablauf_vorlagen(team_count):
+    """Fertige Spielablaeufe fuer einen Turnier-Wettbewerb mit team_count
+    Teams - statt Modus, Spiele je Team und K.-o.-Haekchen einzeln
+    einzustellen. Jede Vorlage setzt modus, spiele_pro_team und ko."""
+    n = team_count
+    vorlagen = []
+    if platzierungsrunde_moeglich(n):
+        vorlagen.append({
+            "key": "platzierung",
+            "titel": "Vorrunde in 3er-Gruppen, dann Platzierungsrunde",
+            "text": "Gruppen à 3 (z. B. je Jahrgang), danach spielen Erste, Zweite und Dritte "
+                    "unter sich; zum Schluss Endspiele um Platz 1, 4 und 7.",
+            "spiele": "4 Spiele je Klasse, 6 Klassen dazu ein Endspiel",
+            "einstellung": {"modus": "gruppenphase_ko", "spiele_pro_team": 2,
+                            "ko": {"platzierungsrunde": True, "finale": True}},
+        })
+    if n in (6, 7, 9):
+        vorlagen.append({
+            "key": "gruppen_halbfinale",
+            "titel": "Gruppen, dann Halbfinale und Finale",
+            "text": "2 Spiele je Klasse in der Gruppe, die besten 4 spielen Halbfinale und Finale.",
+            "spiele": "2 Spiele je Klasse, 4 Klassen 1–2 mehr",
+            "einstellung": {"modus": "gruppenphase_ko", "spiele_pro_team": 2,
+                            "ko": {"platzierungsrunde": False, "halbfinale": True, "finale": True}},
+        })
+    if n >= 5:
+        k = faire_spiele_je_team(n, 4)
+        vorlagen.append({
+            "key": "tabelle",
+            "titel": f"Eine Tabelle, {k} verschiedene Gegner, dann Finale",
+            "text": "Alle in einer Tabelle, Jahrgänge gemischt; Platz 1 und 2 spielen das Finale.",
+            "spiele": f"{k} Spiele je Klasse",
+            "einstellung": {"modus": "gruppenphase_ko", "spiele_pro_team": k,
+                            "ko": {"platzierungsrunde": False, "halbfinale": False, "finale": True}},
+        })
+    vorlagen.append({
+        "key": "jeder_gegen_jeden",
+        "titel": "Jeder gegen jeden",
+        "text": "Eine Tabelle, jede Klasse spielt gegen jede andere.",
+        "spiele": f"{max(n - 1, 0)} Spiele je Klasse",
+        "einstellung": {"modus": "jeder_gegen_jeden", "spiele_pro_team": None, "ko": None},
+    })
+    if n >= 4:
+        vorlagen.append({
+            "key": "ko_runde",
+            "titel": "K.-o.-System",
+            "text": "Wer verliert, scheidet aus. Am schnellsten, aber viele Klassen spielen nur einmal.",
+            "spiele": "1 Spiel oder mehr je Klasse",
+            "einstellung": {"modus": "ko_runde", "spiele_pro_team": None, "ko": None},
+        })
+    return vorlagen
+
+
+def _aktuelle_vorlage(eintrag):
+    """Welche Vorlage der geplante Ablauf eines Wettbewerbs entspricht
+    (None = eigene Einstellung)."""
+    wb = eintrag["wettbewerb"]
+    modus = eintrag["modus"]
+    if modus in ("jeder_gegen_jeden", "ko_runde"):
+        return modus
+    if modus != "gruppenphase_ko":
+        return None
+    ko = wb.get("ko_effektiv") or {}
+    if ko.get("platzierungsrunde") and platzierungsrunde_moeglich(len(eintrag["team_names"])):
+        return "platzierung" if ko.get("finale") else None
+    if wb.get("hat_gruppen") and ko.get("halbfinale") and ko.get("finale"):
+        return "gruppen_halbfinale"
+    k = faire_spiele_je_team(len(eintrag["team_names"]), 4)
+    if not wb.get("hat_gruppen") and not ko.get("halbfinale") and ko.get("finale") \
+            and wb.get("spiele_je_team_effektiv") == k:
+        return "tabelle"
+    return None
+
+
+def ablauf_optionen(block, block_eintraege, blocker, eintrag):
+    """Vorlagen fuer einen Wettbewerb im Block, jeweils mit Rundenzahl und
+    voraussichtlichem Ende, wenn der Block sonst gleich bleibt."""
+    optionen = []
+    for vorlage in ablauf_vorlagen(len(eintrag["team_names"])):
+        einstellung = vorlage["einstellung"]
+        wb = eintrag["wettbewerb"]
+        test_wb = dict(wb, einstellungen=dict(
+            wb["einstellungen"],
+            spiele_pro_team=einstellung["spiele_pro_team"] or wb["einstellungen"].get("spiele_pro_team"),
+            ko=einstellung["ko"] if einstellung["ko"] is not None else wb["einstellungen"].get("ko"),
+        ))
+        kopien = []
+        for e in block_eintraege:
+            kopie = dict(e, felder=list(e["felder"]), wettbewerb=dict(e["wettbewerb"]))
+            if e["wettbewerb"]["key"] == wb["key"]:
+                kopie["wettbewerb"] = dict(test_wb)
+                kopie["modus"] = einstellung["modus"]
+            kopien.append(kopie)
+        ergebnis = plane_block(dict(block), kopien, blocker)
+        runden = len({slot["start_min"] for slot in ergebnis["slots"]
+                      if str(slot.get("eintrag_id", "")).startswith(wb["key"] + "#")})
+        ende = ergebnis["ende_min"]
+        optionen.append({
+            **{k: v for k, v in vorlage.items() if k != "einstellung"},
+            "ende": None if ende is None else f"{ende // 60:02d}:{ende % 60:02d}",
+            "runden": runden,
+            "passt": not ergebnis["fehler"] and ende is not None and block["ende_min"] is not None
+                     and ende <= block["ende_min"],
+        })
+    return optionen
+
+
 def _passt(block, eintraege, blocker, **aenderung):
     test_block = {**block, **aenderung}
     kopien = [dict(e, felder=list(e["felder"])) for e in eintraege]
@@ -697,6 +804,14 @@ def plane(conn, daten, stamm, belegung=None):
                 )
         ergebnis = plane_block(block, block_eintraege, blocker)
         ergebnis["runden_info"] = runden_info(block, block_eintraege, blocker, ergebnis)
+        for e in block_eintraege:
+            wb = e["wettbewerb"]
+            if wb["einstellungen"]["art"] == "Sechskampf" or "ablauf_optionen" in wb:
+                continue
+            if len(e["team_names"]) < 2 or not e["felder"]:
+                continue
+            wb["ablauf_aktuell"] = _aktuelle_vorlage(e)
+            wb["ablauf_optionen"] = ablauf_optionen(block, block_eintraege, blocker, e)
         block_ergebnisse[block["id"]] = ergebnis
         for text in ergebnis["fehler"]:
             hinweise.append(_hinweis(
