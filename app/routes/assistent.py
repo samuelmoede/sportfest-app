@@ -15,7 +15,7 @@ from app.routes.events import EVENT_TYPES
 from app.routes.teams import normalize_jahrgang
 from app.services import assistent_entwurf_service as es
 from app.services import gesamtwertung_service as gw
-from app.services.assistent_planung_service import MODI, plane
+from app.services.assistent_planung_service import MODI, ablauf_vorlagen, plane
 from app.services.schedule_location_service import COMPETITION_LOCATIONS, normalize_competition_location
 from app.services.tiebreak_service import (
     DEFAULT_TIEBREAK_ORDER,
@@ -562,6 +562,23 @@ def create_router() -> APIRouter:
                         ko[feld] = jetzt
                 if ko:
                     einstellung["ko"] = ko
+            ablauf = form.get(f"wb_ablauf_{index}") or ""
+            if ablauf and ablauf != (form.get(f"wb_ablauf_vorher_{index}") or ""):
+                # Fertiger Spielablauf gewaehlt: setzt Modus, Spiele je Team
+                # und K.-o.-Haekchen auf einmal (ueberschreibt die
+                # Feineinstellung aus demselben Formular).
+                team_count = int(form.get(f"wb_teams_{index}") or 0)
+                vorlage = next(
+                    (v for v in ablauf_vorlagen(team_count) if v["key"] == ablauf), None
+                )
+                if vorlage:
+                    werte = vorlage["einstellung"]
+                    einstellung["modus"] = werte["modus"]
+                    einstellung["modus_quelle"] = "nutzer"
+                    if werte["spiele_pro_team"]:
+                        einstellung["spiele_pro_team"] = werte["spiele_pro_team"]
+                    if werte["ko"] is not None:
+                        einstellung["ko"] = dict(werte["ko"])
         if aktion == "block_neu":
             es.neuer_block(daten, normalize_competition_location(form.get("neuer_block_ort")) or "Turnhalle")
             return "Zeitblock ergänzt."
