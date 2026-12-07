@@ -507,7 +507,7 @@
             {% if ri %}
             <p class="wiz-runden {% if ri.geplant > ri.kapazitaet %}is-knapp{% endif %}">
                 Bei {{ block.spielzeit }} Min. Spielzeit + {{ block.wechselzeit }} Min. Wechsel passen <strong>{{ ri.kapazitaet }} {{ "Runde" if ri.kapazitaet == 1 else "Runden" }}</strong> in {{ block.start }}–{{ block.ende }}.
-                Geplant: <strong>{{ ri.geplant }} {{ "Runde" if ri.geplant == 1 else "Runden" }}</strong> mit {{ ri.spiele }} Spielen{% if ri.ko_runden and ri.gruppen_runden %} ({{ ri.gruppen_runden }} Gruppenrunden + {{ ri.ko_runden }} für Halbfinale/Finale){% endif %}.
+                Geplant: <strong>{{ ri.geplant }} {{ "Runde" if ri.geplant == 1 else "Runden" }}</strong> mit {{ ri.spiele }} Spielen{% if ri.ko_runden and ri.gruppen_runden %} ({{ ri.gruppen_runden }} {{ "Vorrunden" if ri.platzierung else "Gruppenrunden" }} + {{ ri.ko_runden }} für {{ "Platzierungsrunde/Finale" if ri.platzierung else "Halbfinale/Finale" }}){% endif %}.
                 {% if ri.geplant > ri.kapazitaet %}Es fehlen {{ ri.geplant - ri.kapazitaet }} {{ "Runde" if ri.geplant - ri.kapazitaet == 1 else "Runden" }}.{% elif ri.kapazitaet > ri.geplant %}Noch {{ ri.kapazitaet - ri.geplant }} {{ "Runde" if ri.kapazitaet - ri.geplant == 1 else "Runden" }} frei.{% else %}Passt genau.{% endif %}
             </p>
             {% endif %}
@@ -600,14 +600,22 @@
                     <div style="flex-basis: 100%;">
                     <p class="muted" style="margin: 4px 0;">Nach der Gruppenphase:</p>
                     <div class="wiz-chips">
-                        {% for feld, label in [("halbfinale", "Halbfinale"), ("finale", "Finale (Platz 1/2)"), ("platz3", "Spiel um Platz 3/4")] %}
+                        {% if ko.platzierungsrunde %}
+                        {% set ko_felder = [("platzierungsrunde", "Platzierungsrunde"), ("finale", "Endspiele (Finale" ~ (", Spiele um Platz 4 und 7" if pwb.felder_anzahl > 1 else "") ~ ")")] %}
+                        {% elif pwb.platzierung_moeglich %}
+                        {% set ko_felder = [("halbfinale", "Halbfinale"), ("finale", "Finale (Platz 1/2)"), ("platz3", "Spiel um Platz 3/4"), ("platzierungsrunde", "Platzierungsrunde statt Halbfinale")] %}
+                        {% else %}
+                        {% set ko_felder = [("halbfinale", "Halbfinale"), ("finale", "Finale (Platz 1/2)"), ("platz3", "Spiel um Platz 3/4")] %}
+                        {% endif %}
+                        {% for feld, label in ko_felder %}
                         <input type="hidden" name="wb_ko_{{ feld }}_vorher_{{ i }}" value="{{ 1 if ko[feld] else 0 }}">
                         <label><input type="checkbox" name="wb_ko_{{ feld }}_{{ i }}" value="1" {% if ko[feld] %}checked{% endif %}> {{ label }}</label>
                         {% endfor %}
                     </div>
                     {% set neun = pwb.spiele_je_team_neun %}
                     {% set eff = pwb.spiele_je_team_effektiv %}
-                    {% if neun == 2 %}<p class="muted" style="margin: 4px 0 0;">3 Gruppen à 3: jede Klasse spielt <strong>2 Gruppenspiele</strong>. Ab 3 Spielen je Team gibt es stattdessen eine Tabelle mit verschiedenen Gegnern.</p>
+                    {% if ko.platzierungsrunde %}<p class="muted" style="margin: 4px 0 0;"><strong>Vorrunde</strong> in 3 Gruppen à 3 (z. B. je Jahrgang, nach Klassenname sortiert), jede Klasse 2 Spiele. Danach spielen die drei Gruppenersten, die drei Zweiten und die drei Dritten je in einer eigenen Gruppe noch einmal 2 Spiele gegen gleich starke Gegner (<strong>Plätze 1–3, 4–6, 7–9</strong>). Jede Klasse spielt 4 Spiele{% if ko.finale %}. Zum Schluss {% if pwb.felder_anzahl > 1 %}spielen gleichzeitig der 1. gegen den 2. jeder Gruppe: Finale, Spiel um Platz 4 und Spiel um Platz 7{% else %}spielen der 1. und 2. der Gruppe Plätze 1–3 das Finale{% endif %}{% endif %}.</p>
+                    {% elif neun == 2 %}<p class="muted" style="margin: 4px 0 0;">3 Gruppen à 3: jede Klasse spielt <strong>2 Gruppenspiele</strong>. Ab 3 Spielen je Team gibt es stattdessen eine Tabelle mit verschiedenen Gegnern.</p>
                     {% elif eff %}<p class="muted" style="margin: 4px 0 0;">Jede Klasse spielt gegen <strong>{{ eff }} verschiedene Gegner</strong>{% if neun %}, Jahrgänge gemischt{% endif %}.{% if eff != pwb.spiele_je_team_gewuenscht %} ({{ pwb.spiele_je_team_gewuenscht }} gewünscht: {% if eff > pwb.spiele_je_team_gewuenscht %}bei {{ wb.teams|length }} Klassen geht nur eine gerade Zahl für alle gleich auf, daher aufgerundet{% else %}mehr als jeder gegen jeden geht nicht{% endif %}.){% endif %}</p>{% endif %}
                     {% if ko.halbfinale %}<p class="muted" style="margin: 4px 0 0;">{% if wb.teams|length == 9 and pwb.hat_gruppen %}Halbfinale mit den 3 Gruppensiegern und dem besten Gruppenzweiten.{% elif pwb.hat_gruppen %}2 Gruppen: Halbfinale 1. A gegen 2. B und 1. B gegen 2. A.{% else %}Keine Gruppen: Halbfinale Platz 1 gegen 4 und 2 gegen 3 der Tabelle.{% endif %}</p>{% endif %}
                     </div>

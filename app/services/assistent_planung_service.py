@@ -38,6 +38,8 @@ from app.services.schedule_generator_service import (
     _schedule_pairings_into_rounds,
     faire_spiele_je_team,
     halbfinal_notizen,
+    platzierungs_endspiel_platzhalter,
+    platzierungsrunde_platzhalter,
     spiele_je_team_neun,
     _split_courts,
 )
@@ -95,7 +97,7 @@ def _rr_runden(pairings, team_names, court_ids):
     return runden
 
 
-KO_FELDER = ("halbfinale", "finale", "platz3")
+KO_FELDER = ("halbfinale", "finale", "platz3", "platzierungsrunde")
 
 
 def ko_optionen(einstellungen):
@@ -111,8 +113,42 @@ def ko_effektiv(ko, hat_gruppen, mehrere_felder):
     (6, 7 oder 9 Teams), Finale immer, Spiel um Platz 3 nur mit mehreren
     Feldern."""
     ko = ko or {}
-    standard = {"halbfinale": hat_gruppen, "finale": True, "platz3": mehrere_felder}
-    return {key: (standard[key] if ko.get(key) is None else bool(ko[key])) for key in KO_FELDER}
+    standard = {"halbfinale": hat_gruppen, "finale": True, "platz3": mehrere_felder,
+                "platzierungsrunde": False}
+    wirksam = {key: (standard[key] if ko.get(key) is None else bool(ko[key])) for key in KO_FELDER}
+    if wirksam["platzierungsrunde"]:
+        # Platzierungsrunde ersetzt Halbfinale und Spiel um Platz 3; das
+        # Finale (1. gegen 2. der besten Platzierungsgruppe) bleibt waehlbar.
+        wirksam["halbfinale"] = False
+        wirksam["platz3"] = False
+    return wirksam
+
+
+def platzierungsrunde_moeglich(team_count):
+    """Vorrunde in 3 Gruppen a 3 + Platzierungsrunde: derzeit bei 9 Teams
+    (z. B. drei Jahrgaenge mit je drei Klassen)."""
+    return team_count == 9
+
+
+def _platzierungs_runden(pairings, court_ids, ko):
+    """Platzierungsrunde nach der Vorrunde (je Runde ein Spiel je
+    Platzierungsgruppe, bei weniger Feldern aufgeteilt), danach optional das
+    Finale 1. gegen 2. der besten Platzierungsgruppe."""
+    groessen = {}
+    for a, b, gruppe in pairings:
+        groessen.setdefault(gruppe, set()).update((a, b))
+    runden = []
+    for runde in platzierungsrunde_platzhalter({g: len(t) for g, t in groessen.items()}):
+        for i in range(0, len(runde), len(court_ids)):
+            runden.append(runde[i:i + len(court_ids)])
+    if runden and ko.get("finale"):
+        # Letzte Runde: Finale und (mit mehreren Feldern) parallel die
+        # Spiele um Platz 4, 7 ... - jeweils 1. gegen 2. der Gruppe.
+        namen = list(dict.fromkeys(spiel["gruppe"] for spiel in runden[0]))
+        endspiele = platzierungs_endspiel_platzhalter(namen, len(court_ids))
+        for i in range(0, len(endspiele), len(court_ids)):
+            runden.append(endspiele[i:i + len(court_ids)])
+    return runden
 
 
 def _platzhalter(phase, note):
@@ -164,6 +200,14 @@ def baue_runden(modus, team_names, court_ids, spiele_pro_team=2, ko=None):
     if modus == "hin_rueckrunde":
         return _rr_runden(_hin_rueckrunde_pairings(team_names), team_names, court_ids)
     if modus == "gruppenphase_ko":
+        if (ko or {}).get("platzierungsrunde") and platzierungsrunde_moeglich(len(team_names)):
+            # Vorrunde je Gruppe (2 Spiele je Team), dann Platzierungsrunde.
+            pairings = _build_pairings(team_names, 2)
+            runden = _rr_runden(pairings, team_names, court_ids)
+            runden.extend(_platzierungs_runden(
+                pairings, court_ids, ko_effektiv(ko, True, len(court_ids) > 1),
+            ))
+            return runden
         pairings = _build_pairings(team_names, max(1, spiele_pro_team))
         runden = _rr_runden(pairings, team_names, court_ids)
         runden.extend(_ko_runden(pairings, len(team_names), court_ids, ko))
@@ -318,6 +362,7 @@ def runden_info(block, eintraege, blocker, ergebnis):
         "ko_runden": ko_runden,
         "gruppen_runden": geplant - ko_runden,
         "spiele": len(ergebnis["slots"]),
+        "platzierung": any(slot["phase"] == "Platzierungsrunde" for slot in ergebnis["slots"]),
         "takt": block["spielzeit"] + block["wechselzeit"],
     }
 
@@ -429,6 +474,10 @@ def plane_block(block, eintraege, blocker):
                 hat_gruppen or len(eintrag["team_names"]) == 9, len(eintrag["felder"]) > 1,
             )
             eintrag["wettbewerb"]["hat_gruppen"] = hat_gruppen
+            eintrag["wettbewerb"]["platzierung_moeglich"] = platzierungsrunde_moeglich(
+                len(eintrag["team_names"])
+            )
+            eintrag["wettbewerb"]["felder_anzahl"] = len(eintrag["felder"])
             gewuenscht = zahl(eintrag["wettbewerb"]["einstellungen"].get("spiele_pro_team"), 2, 1, 20)
             anzahl = len(eintrag["team_names"])
             eintrag["wettbewerb"]["spiele_je_team_neun"] = spiele_je_team_neun(anzahl, gewuenscht)

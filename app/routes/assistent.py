@@ -555,7 +555,7 @@ def create_router() -> APIRouter:
                 # Nur Haekchen speichern, die der Nutzer gegenueber der
                 # Anzeige veraendert hat; sonst bleibt der automatische Wert.
                 ko = dict(einstellung.get("ko") or {})
-                for feld in ("halbfinale", "finale", "platz3"):
+                for feld in ("halbfinale", "finale", "platz3", "platzierungsrunde"):
                     vorher = form.get(f"wb_ko_{feld}_vorher_{index}") == "1"
                     jetzt = form.get(f"wb_ko_{feld}_{index}") == "1"
                     if jetzt != vorher:

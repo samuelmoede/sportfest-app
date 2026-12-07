@@ -30,7 +30,7 @@
         {%- elif s.phase in ("Spiel um Platz 3", "Kleines Finale", "Platzierung") -%}
             Spiel um Platz 3
         {%- else -%}
-            {{ s.phase }}
+            {% if s.phase == "Platzierungsrunde" and s.gruppe %}{{ s.gruppe }}{% else %}{{ s.phase }}{% endif %}
         {%- endif -%}
     </span>
     {% endif %}
