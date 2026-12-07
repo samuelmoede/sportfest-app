@@ -551,6 +551,17 @@ def create_router() -> APIRouter:
                 einstellung["modus"] = neu
                 einstellung["modus_quelle"] = "nutzer" if neu else None
             einstellung["spiele_pro_team"] = es.zahl(form.get(f"wb_spt_{index}"), einstellung.get("spiele_pro_team") or 2, 1, 20)
+            if form.get(f"wb_ko_gesendet_{index}"):
+                # Nur Haekchen speichern, die der Nutzer gegenueber der
+                # Anzeige veraendert hat; sonst bleibt der automatische Wert.
+                ko = dict(einstellung.get("ko") or {})
+                for feld in ("halbfinale", "finale", "platz3"):
+                    vorher = form.get(f"wb_ko_{feld}_vorher_{index}") == "1"
+                    jetzt = form.get(f"wb_ko_{feld}_{index}") == "1"
+                    if jetzt != vorher:
+                        ko[feld] = jetzt
+                if ko:
+                    einstellung["ko"] = ko
         if aktion == "block_neu":
             es.neuer_block(daten, normalize_competition_location(form.get("neuer_block_ort")) or "Turnhalle")
             return "Zeitblock ergänzt."

@@ -19,6 +19,7 @@ from app.services.schedule_generator_service import (
     generate_schulpokal_plan,
     get_already_played_ko_targets,
     get_winner_loser,
+    halbfinal_paarungen,
     group_phase_finished,
     has_semifinal_slots,
     semifinals_finished,
@@ -1268,21 +1269,29 @@ def create_router(
                 status_code=303,
             )
 
-        group_a = calculate_group_table(competition_id, "A")
-        group_b = calculate_group_table(competition_id, "B")
+        with get_conn() as conn:
+            gruppen = [
+                row["gruppe"] for row in conn.execute("""
+                    SELECT DISTINCT gruppe FROM slots
+                    WHERE competition_id = ? AND slot_typ = 'Spiel'
+                      AND phase = 'Gruppenphase' AND gruppe IS NOT NULL AND gruppe != ''
+                    ORDER BY gruppe
+                """, (competition_id,)).fetchall()
+            ]
+        if gruppen:
+            tabellen = {gruppe: calculate_group_table(competition_id, gruppe) for gruppe in gruppen}
+        else:
+            # Keine Gruppen: Halbfinale aus der gemeinsamen Tabelle (1-4, 2-3).
+            tabellen = {"": calculate_table(competition_id, phase="Gruppenphase")}
+        paarungen = halbfinal_paarungen(tabellen)
 
-        if len(group_a) < 2 or len(group_b) < 2:
+        if paarungen is None:
             return RedirectResponse(
                 _phase_generation_redirect_target(
                     competition_id, results_return_to, ko_error="keine_gruppen"
                 ),
                 status_code=303,
             )
-
-        team_1a = group_a[0]["team_id"]
-        team_2a = group_a[1]["team_id"]
-        team_1b = group_b[0]["team_id"]
-        team_2b = group_b[1]["team_id"]
 
         with get_conn() as conn:
             semifinals = conn.execute("""
@@ -1305,7 +1314,7 @@ def create_router(
                     new_value=None,
                 )
 
-            if len(semifinals) >= 1:
+            for slot, (team_a_id, team_b_id, note) in zip(semifinals, paarungen):
                 conn.execute("""
                     UPDATE slots
                     SET team_a_id = ?,
@@ -1313,21 +1322,9 @@ def create_router(
                         score_a = NULL,
                         score_b = NULL,
                         status = 'geplant',
-                        note = 'HF1: 1. Gruppe A gegen 2. Gruppe B'
+                        note = ?
                     WHERE id = ?
-                """, (team_1a, team_2b, semifinals[0]["id"]))
-
-            if len(semifinals) >= 2:
-                conn.execute("""
-                    UPDATE slots
-                    SET team_a_id = ?,
-                        team_b_id = ?,
-                        score_a = NULL,
-                        score_b = NULL,
-                        status = 'geplant',
-                        note = 'HF2: 1. Gruppe B gegen 2. Gruppe A'
-                    WHERE id = ?
-                """, (team_1b, team_2a, semifinals[1]["id"]))
+                """, (team_a_id, team_b_id, note, slot["id"]))
 
             conn.commit()
 
