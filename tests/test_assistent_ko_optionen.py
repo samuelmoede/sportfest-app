@@ -19,10 +19,11 @@ def phasen(runden):
 
 class KoOptionenTest(unittest.TestCase):
     def test_ohne_einstellung_wie_bisher(self):
-        self.assertEqual(ko_optionen({}), {"halbfinale": None, "finale": None, "platz3": None})
+        self.assertEqual(ko_optionen({}), {"halbfinale": None, "finale": None, "platz3": None,
+                                           "platzierungsrunde": None})
         self.assertEqual(
             ko_effektiv(ko_optionen({}), hat_gruppen=False, mehrere_felder=True),
-            {"halbfinale": False, "finale": True, "platz3": True},
+            {"halbfinale": False, "finale": True, "platz3": True, "platzierungsrunde": False},
         )
         # 8 Teams ohne Gruppen: wie bisher nur Finale + Platz 3 aus der Tabelle
         self.assertEqual(phasen(baue_runden("gruppenphase_ko", ACHT, [1, 2])),

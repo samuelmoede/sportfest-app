@@ -19,7 +19,10 @@ from app.services.schedule_generator_service import (
     generate_schulpokal_plan,
     get_already_played_ko_targets,
     get_winner_loser,
+    PLATZIERUNGSRUNDE,
     halbfinal_paarungen,
+    platzierungs_endspiele,
+    platzierungsrunde_paarungen,
     group_phase_finished,
     has_semifinal_slots,
     semifinals_finished,
@@ -52,7 +55,11 @@ from app.services.schedule_time_service import (
 )
 from app.services.results_filter_service import build_results_redirect_url
 from app.services.settings_service import get_beamer_refresh_seconds
-from app.services.ko_phase_service import get_ko_error_message
+from app.services.ko_phase_service import (
+    UEBERSCHREIBEN_PHASEN,
+    get_ko_error_message,
+    ueberschreiben_aktion,
+)
 from app.services.jahrgangsfinale_service import (
     create_jahrgangsfinale,
     fill_jahrgangsfinale,
@@ -344,19 +351,14 @@ def create_router(
 
         overwrite_warning_prompt = None
         if (
-            overwrite_warning in ("Halbfinale", "Finale")
+            overwrite_warning in UEBERSCHREIBEN_PHASEN
             and selected_competition_id is not None
         ):
             already_played = get_already_played_ko_targets(
                 selected_competition_id, overwrite_warning
             )
             if already_played:
-                if overwrite_warning == "Halbfinale":
-                    action = f"/competition/{selected_competition_id}/generate-semifinals"
-                elif has_semifinal_slots(selected_competition_id):
-                    action = f"/competition/{selected_competition_id}/generate-finals"
-                else:
-                    action = f"/competition/{selected_competition_id}/generate-finals-from-table"
+                action = ueberschreiben_aktion(selected_competition_id, overwrite_warning)
                 overwrite_warning_prompt = {
                     "phase": overwrite_warning,
                     "results": [_format_slot_result(slot) for slot in already_played],
@@ -1250,6 +1252,141 @@ def create_router(
             _phase_generation_redirect_target(competition_id, results_return_to),
             status_code=303,
         )
+
+    def _ergebnis_ueberschreiben_protokollieren(conn, request, competition_id, slots, action):
+        for slot in slots:
+            record_change(
+                conn, request,
+                action=action,
+                entity_type="slot_result",
+                entity_id=slot["id"],
+                competition_id=competition_id,
+                old_value=_format_slot_result(slot),
+                new_value=None,
+            )
+
+    @router.post("/competition/{competition_id}/generate-platzierungsrunde")
+    def generate_platzierungsrunde(
+        competition_id: int,
+        request: Request,
+        results_return_to: str = Form(""),
+        confirm_overwrite: str = Form("0"),
+    ):
+        """Traegt nach der Vorrunde die Gruppenersten, -zweiten ... in ihre
+        Platzierungsgruppen ein (Plaetze 1–3, 4–6, 7–9)."""
+        redirect_target = _phase_generation_redirect_target(competition_id, results_return_to)
+        already_played = get_already_played_ko_targets(competition_id, PLATZIERUNGSRUNDE)
+        if already_played and confirm_overwrite != "1":
+            return RedirectResponse(
+                _phase_generation_redirect_target(
+                    competition_id, results_return_to, overwrite_warning=PLATZIERUNGSRUNDE
+                ),
+                status_code=303,
+            )
+        with get_conn() as conn:
+            gruppen = [
+                row["gruppe"] for row in conn.execute("""
+                    SELECT DISTINCT gruppe FROM slots
+                    WHERE competition_id = ? AND slot_typ = 'Spiel'
+                      AND phase = 'Gruppenphase' AND gruppe IS NOT NULL AND gruppe != ''
+                    ORDER BY gruppe
+                """, (competition_id,)).fetchall()
+            ]
+            ziel_slots = conn.execute("""
+                SELECT * FROM slots
+                WHERE competition_id = ? AND slot_typ = 'Spiel' AND phase = ?
+                ORDER BY startzeit, court_id, id
+            """, (competition_id, PLATZIERUNGSRUNDE)).fetchall()
+        tabellen = {gruppe: calculate_group_table(competition_id, gruppe) for gruppe in gruppen}
+        slots_je_gruppe = {}
+        for slot in ziel_slots:
+            slots_je_gruppe.setdefault(slot["gruppe"] or "", []).append(slot)
+        paarungen = platzierungsrunde_paarungen(tabellen, slots_je_gruppe) if tabellen else None
+        if not paarungen:
+            return RedirectResponse(
+                _phase_generation_redirect_target(
+                    competition_id, results_return_to, ko_error="platzierung_gruppen"
+                ),
+                status_code=303,
+            )
+        with get_conn() as conn:
+            _ergebnis_ueberschreiben_protokollieren(
+                conn, request, competition_id, already_played,
+                "Platzierungsrunde neu besetzt (vorheriges Ergebnis überschrieben)",
+            )
+            for slot_id, team_a_id, team_b_id, note in paarungen:
+                conn.execute("""
+                    UPDATE slots
+                    SET team_a_id = ?, team_b_id = ?, score_a = NULL, score_b = NULL,
+                        status = 'geplant', note = ?
+                    WHERE id = ?
+                """, (team_a_id, team_b_id, note, slot_id))
+            conn.commit()
+        return RedirectResponse(redirect_target, status_code=303)
+
+    @router.post("/competition/{competition_id}/generate-platzierungsfinale")
+    def generate_platzierungsfinale(
+        competition_id: int,
+        request: Request,
+        results_return_to: str = Form(""),
+        confirm_overwrite: str = Form("0"),
+    ):
+        """Endspiele nach der Platzierungsrunde: Finale (1. gegen 2. der
+        Gruppe Plätze 1–3) und Spiele um Platz 4, 7 ... (1. gegen 2. der
+        übrigen Platzierungsgruppen)."""
+        redirect_target = _phase_generation_redirect_target(competition_id, results_return_to)
+        endspiele = platzierungs_endspiele(competition_id)
+        already_played = [dict(slot) for slot in endspiele if slot["status"] == "beendet"]
+        if already_played and confirm_overwrite != "1":
+            return RedirectResponse(
+                _phase_generation_redirect_target(
+                    competition_id, results_return_to, overwrite_warning="Finale"
+                ),
+                status_code=303,
+            )
+        with get_conn() as conn:
+            offen = conn.execute("""
+                SELECT COUNT(*) AS n FROM slots
+                WHERE competition_id = ? AND slot_typ = 'Spiel' AND phase = ?
+                  AND status != 'beendet'
+            """, (competition_id, PLATZIERUNGSRUNDE)).fetchone()["n"]
+        if offen or not endspiele:
+            return RedirectResponse(
+                _phase_generation_redirect_target(
+                    competition_id, results_return_to, ko_error="platzierung_offen"
+                ),
+                status_code=303,
+            )
+        besetzung = []
+        for slot in endspiele:
+            tabelle = calculate_group_table(competition_id, slot["gruppe"], PLATZIERUNGSRUNDE)
+            if len(tabelle) < 2:
+                return RedirectResponse(
+                    _phase_generation_redirect_target(
+                        competition_id, results_return_to, ko_error="tabelle_zu_klein"
+                    ),
+                    status_code=303,
+                )
+            besetzung.append((
+                tabelle[0]["team_id"], tabelle[1]["team_id"],
+                f"{slot['phase']}: 1. ({tabelle[0]['team']}) gegen 2. ({tabelle[1]['team']}) "
+                f"der Gruppe {slot['gruppe']}",
+                slot["id"],
+            ))
+        with get_conn() as conn:
+            _ergebnis_ueberschreiben_protokollieren(
+                conn, request, competition_id, already_played,
+                "Endspiel neu besetzt (vorheriges Ergebnis überschrieben)",
+            )
+            for team_a_id, team_b_id, note, slot_id in besetzung:
+                conn.execute("""
+                    UPDATE slots
+                    SET team_a_id = ?, team_b_id = ?, score_a = NULL, score_b = NULL,
+                        status = 'geplant', note = ?
+                    WHERE id = ?
+                """, (team_a_id, team_b_id, note, slot_id))
+            conn.commit()
+        return RedirectResponse(redirect_target, status_code=303)
 
     @router.post("/competition/{competition_id}/generate-semifinals")
     def generate_semifinals(

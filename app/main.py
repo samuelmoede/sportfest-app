@@ -60,7 +60,13 @@ from app.services.event_status_service import (
     resolve_selected_event_id,
 )
 from app.services.csrf_service import UNSAFE_METHODS as CSRF_UNSAFE_METHODS, is_request_origin_allowed
-from app.services.ko_phase_service import get_ko_error_message, get_next_phase_action
+from app.services.ko_phase_service import (
+    UEBERSCHREIBEN_PHASEN,
+    get_ko_error_message,
+    get_next_phase_action,
+    platzierungsrunde_finished,
+    ueberschreiben_aktion,
+)
 from app.services.feldansicht_service import build_feldansicht
 from app.services import zwischenstand_service
 from app.services.results_filter_service import (
@@ -73,10 +79,14 @@ from app.services.ranking_points_service import assign_points_by_placement_group
 from app.services.change_log_service import insert_change_log_entry
 from app.services.schedule_generator_service import (
     KO_DECISIVE_PHASES,
+    PLATZIERUNGSRUNDE,
+    platzierungs_endspiele,
+    platzierungsgruppe_start,
     get_already_played_ko_targets,
     get_next_phase_names,
     get_winner_loser,
     group_phase_finished,
+    has_platzierungsrunde_slots,
     has_semifinal_slots,
     is_next_phase_started,
     semifinals_finished,
@@ -1550,13 +1560,69 @@ def get_ko_phase_slots(competition_id: int):
     return finale, platz3, halbfinale
 
 
+def platzierungsrunde_plaetze(competition_id: int):
+    """{team_id: platz} aus der Platzierungsrunde, sobald alle ihre Spiele
+    besetzt sind (sonst None): Gruppe "Plätze 1–3" vergibt 1 bis 3 nach ihrer
+    eigenen Tabelle, "Plätze 4–6" 4 bis 6 usw. Teams ohne beendetes Spiel
+    stehen in ihrer Gruppe hinten."""
+    with get_conn() as conn:
+        slots = conn.execute("""
+            SELECT gruppe, team_a_id, team_b_id FROM slots
+            WHERE competition_id = ? AND slot_typ = 'Spiel' AND phase = ?
+            ORDER BY startzeit, court_id, id
+        """, (competition_id, PLATZIERUNGSRUNDE)).fetchall()
+    if not slots or any(s["team_a_id"] is None or s["team_b_id"] is None for s in slots):
+        return None
+    teams_je_gruppe = {}
+    for slot in slots:
+        teams = teams_je_gruppe.setdefault(slot["gruppe"] or "", [])
+        for team_id in (slot["team_a_id"], slot["team_b_id"]):
+            if team_id not in teams:
+                teams.append(team_id)
+    plaetze = {}
+    for gruppe, teams in teams_je_gruppe.items():
+        start = platzierungsgruppe_start(gruppe)
+        if start is None:
+            return None
+        tabelle = [row["team_id"] for row in calculate_group_table(competition_id, gruppe, PLATZIERUNGSRUNDE)]
+        reihenfolge = [t for t in tabelle if t in teams] + [t for t in teams if t not in tabelle]
+        for offset, team_id in enumerate(reihenfolge):
+            plaetze[team_id] = start + offset
+    # Endspiele nach der Platzierungsrunde (Finale, Spiel um Platz 4 ...,
+    # je 1. gegen 2. der Gruppe): der Sieger bekommt den besseren Platz.
+    for slot in platzierungs_endspiele(competition_id):
+        if not _ko_slot_complete(slot):
+            continue
+        sieger, verlierer = get_winner_loser(slot)
+        if sieger in plaetze and verlierer in plaetze:
+            oben, unten = sorted((plaetze[sieger], plaetze[verlierer]))
+            plaetze[sieger], plaetze[verlierer] = oben, unten
+    return plaetze
+
+
 def apply_ko_bracket_placements(rows, competition_id: int):
     """Überschreibt row["placement"] für Finalisten/Halbfinalisten anhand des
     K.-o.-Baums (Sieger Finale = Platz 1 usw.), sobald Finale (und ggf. Spiel
     um Platz 3) beendet sind. Alle übrigen Teams behalten ihre bisherige,
     punktebasierte Reihenfolge bei, nur um die belegten Podiumsplätze verschoben.
     Solange die K.-o.-Phase nicht vollständig entschieden ist, bleiben die
-    übergebenen rows/placements unverändert."""
+    übergebenen rows/placements unverändert.
+
+    Mit Platzierungsrunde (Vorrunde je Gruppe, danach die Gruppenersten,
+    -zweiten ... unter sich) bestimmt allein die Platzierungsrunde die
+    Plaetze, sobald sie besetzt ist."""
+    plaetze = platzierungsrunde_plaetze(competition_id)
+    if plaetze:
+        naechster = max(plaetze.values()) + 1
+        for row in rows:
+            if row["team_id"] in plaetze:
+                row["placement"] = plaetze[row["team_id"]]
+            else:
+                row["placement"] = naechster
+                naechster += 1
+        rows.sort(key=lambda row: row["placement"])
+        return rows
+
     finale_slots, platz3_slots, halbfinale_slots = get_ko_phase_slots(competition_id)
 
     if not finale_slots or not _ko_slot_complete(finale_slots[0]):
@@ -2071,7 +2137,7 @@ def calculate_sixkampf_competition_ranking(competition):
     return disciplines, ranking
 
 
-def calculate_group_table(competition_id: int, gruppe: str):
+def calculate_group_table(competition_id: int, gruppe: str, phase: str = "Gruppenphase"):
     with get_conn() as conn:
         competition = conn.execute(
             "SELECT * FROM competitions WHERE id = ?",
@@ -2085,12 +2151,12 @@ def calculate_group_table(competition_id: int, gruppe: str):
             LEFT JOIN teams tb ON tb.id = slots.team_b_id
             WHERE competition_id = ?
               AND slot_typ = 'Spiel'
-              AND phase = 'Gruppenphase'
+              AND phase = ?
               AND gruppe = ?
               AND status = 'beendet'
               AND team_a_id IS NOT NULL
               AND team_b_id IS NOT NULL
-        """, (competition_id, gruppe)).fetchall()
+        """, (competition_id, phase, gruppe)).fetchall()
 
     table = {}
 
@@ -2498,7 +2564,7 @@ def annotate_result_slots(result_slots):
                 slot["competition_id"], slot["gruppe"], slot["team_a"], slot["team_b"]
             )
         slot["is_draw_unresolved"] = (
-            slot["phase"] in KO_DECISIVE_PHASES
+            (slot["phase"] in KO_DECISIVE_PHASES or str(slot["phase"] or "").startswith("Spiel um Platz "))
             and slot["score_a"] is not None
             and slot["score_a"] == slot["score_b"]
         )
@@ -2572,7 +2638,7 @@ def ergebnisse_feld(
 
     phase_ready_url = None
     ready_competition_id = parse_filter_id(phase_ready_competition_id)
-    if phase_ready in ("Halbfinale", "Finale", "FinaleAusTabelle") and ready_competition_id is not None:
+    if phase_ready in ("Halbfinale", "Finale", "FinaleAusTabelle", PLATZIERUNGSRUNDE, "FinalePlatzierung") and ready_competition_id is not None:
         phase_ready_url = build_results_redirect_url(
             "",
             competition_id=ready_competition_id,
@@ -2664,19 +2730,24 @@ def ergebnisse(
     phase_ready_dismiss_url = None
     parsed_phase_ready_competition_id = parse_filter_id(phase_ready_competition_id)
     if (
-        phase_ready in ("Halbfinale", "Finale", "FinaleAusTabelle")
+        phase_ready in ("Halbfinale", "Finale", "FinaleAusTabelle", PLATZIERUNGSRUNDE, "FinalePlatzierung")
         and parsed_phase_ready_competition_id is not None
         and parsed_phase_ready_competition_id == selected_competition_id
     ):
         if phase_ready == "Halbfinale":
             phase_ready_action = f"/competition/{parsed_phase_ready_competition_id}/generate-semifinals"
+        elif phase_ready == PLATZIERUNGSRUNDE:
+            phase_ready_action = f"/competition/{parsed_phase_ready_competition_id}/generate-platzierungsrunde"
+        elif phase_ready == "FinalePlatzierung":
+            phase_ready_action = f"/competition/{parsed_phase_ready_competition_id}/generate-platzierungsfinale"
         elif phase_ready == "FinaleAusTabelle":
             phase_ready_action = f"/competition/{parsed_phase_ready_competition_id}/generate-finals-from-table"
         else:
             phase_ready_action = f"/competition/{parsed_phase_ready_competition_id}/generate-finals"
         phase_ready_prompt = {
-            "phase": "Finale" if phase_ready == "FinaleAusTabelle" else phase_ready,
+            "phase": "Finale" if phase_ready in ("FinaleAusTabelle", "FinalePlatzierung") else phase_ready,
             "from_table": phase_ready == "FinaleAusTabelle",
+            "nach_platzierung": phase_ready == "FinalePlatzierung",
             "action": phase_ready_action,
         }
         current_url = request.url.path
@@ -2686,15 +2757,10 @@ def ergebnisse(
 
     overwrite_warning_prompt = None
     overwrite_warning_dismiss_url = None
-    if overwrite_warning in ("Halbfinale", "Finale") and selected_competition_id is not None:
+    if overwrite_warning in UEBERSCHREIBEN_PHASEN and selected_competition_id is not None:
         already_played = get_already_played_ko_targets(selected_competition_id, overwrite_warning)
         if already_played:
-            if overwrite_warning == "Halbfinale":
-                overwrite_action = f"/competition/{selected_competition_id}/generate-semifinals"
-            elif has_semifinal_slots(selected_competition_id):
-                overwrite_action = f"/competition/{selected_competition_id}/generate-finals"
-            else:
-                overwrite_action = f"/competition/{selected_competition_id}/generate-finals-from-table"
+            overwrite_action = ueberschreiben_aktion(selected_competition_id, overwrite_warning)
             overwrite_warning_prompt = {
                 "phase": overwrite_warning,
                 "results": [
@@ -3258,10 +3324,15 @@ def save_slot(
     )
     if just_completed:
         if slot["phase"] == "Gruppenphase" and group_phase_finished(slot["competition_id"]):
-            phase_ready = (
-                "Halbfinale" if has_semifinal_slots(slot["competition_id"])
-                else "FinaleAusTabelle"
-            )
+            if has_platzierungsrunde_slots(slot["competition_id"]):
+                phase_ready = PLATZIERUNGSRUNDE
+            else:
+                phase_ready = (
+                    "Halbfinale" if has_semifinal_slots(slot["competition_id"])
+                    else "FinaleAusTabelle"
+                )
+        elif slot["phase"] == PLATZIERUNGSRUNDE and platzierungsrunde_finished(slot["competition_id"]):
+            phase_ready = "FinalePlatzierung"
         elif slot["phase"] == "Halbfinale" and semifinals_finished(slot["competition_id"]):
             phase_ready = "Finale"
 

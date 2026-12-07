@@ -369,7 +369,8 @@ class EventOverallAndTournamentTests(unittest.TestCase):
         for index, row in enumerate(table_rows, start=1):
             row["placement"] = index
 
-        with patch.object(main, "get_ko_phase_slots", side_effect=fake_get_ko_phase_slots):
+        with patch.object(main, "get_ko_phase_slots", side_effect=fake_get_ko_phase_slots), \
+                patch.object(main, "platzierungsrunde_plaetze", return_value=None):
             rows = main.apply_ko_bracket_placements(table_rows, competition_id=1)
 
         placements_by_team = {row["team_id"]: row["placement"] for row in rows}
@@ -407,7 +408,8 @@ class EventOverallAndTournamentTests(unittest.TestCase):
             {"team_id": 4, "team": "7d", "pkt": 0, "diff": -10, "plus": 0, "placement": 4},
         ]
 
-        with patch.object(main, "get_ko_phase_slots", side_effect=fake_get_ko_phase_slots):
+        with patch.object(main, "get_ko_phase_slots", side_effect=fake_get_ko_phase_slots), \
+                patch.object(main, "platzierungsrunde_plaetze", return_value=None):
             rows = main.apply_ko_bracket_placements(table_rows, competition_id=1)
 
         placements_by_team = {row["team_id"]: row["placement"] for row in rows}

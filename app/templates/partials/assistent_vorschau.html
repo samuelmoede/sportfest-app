@@ -144,7 +144,7 @@
                     {% for zelle in z.zellen %}
                     <td class="{% if not zelle %}is-frei{% elif zelle|length > 1 %}is-doppelt{% else %}is-belegt{% endif %}">
                         {% for s in zelle %}
-                        <div class="wiz-raster-spiel">{% if s.team_a %}{{ s.team_a }} – {{ s.team_b }}{% else %}<span class="muted">{{ s.note }}</span>{% endif %}{% if s.phase != "Gruppenphase" %} <span class="wiz-badge">{{ s.phase }}</span>{% endif %}</div>
+                        <div class="wiz-raster-spiel">{% if s.team_a %}{{ s.team_a }} – {{ s.team_b }}{% else %}<span class="muted">{{ s.note }}</span>{% endif %}{% if s.phase != "Gruppenphase" %} <span class="wiz-badge">{% if s.phase == "Platzierungsrunde" and s.gruppe %}{{ s.gruppe }}{% else %}{{ s.phase }}{% endif %}</span>{% endif %}</div>
                         {% else %}<span class="muted" aria-label="frei">–</span>{% endfor %}
                     </td>
                     {% endfor %}
