@@ -242,9 +242,9 @@ class GenerateGroupPlanRobustnessTests(unittest.TestCase):
                     # validate_generated_plan gleichzeitig stattfinden muessen
                     # - mit nur einem Feld ist das legitim unmoeglich, also
                     # dort bewusst kein "fehlerfrei"-Anspruch.
-                    exact_fairness_expected = team_count % 2 == 0 or team_count == 7
+                    exact_fairness_expected = team_count % 2 == 0 or team_count in (7, 9)
                     semifinal_structure_possible = not (
-                        team_count in (6, 7) and court_count == 1
+                        team_count in (6, 7, 9) and court_count == 1
                     )
                     if exact_fairness_expected and semifinal_structure_possible:
                         self.assertEqual(
@@ -255,10 +255,10 @@ class GenerateGroupPlanRobustnessTests(unittest.TestCase):
 
                     phases = {slot["phase"] for slot in slots}
                     self.assertIn("Finale", phases)
-                    if team_count in (6, 7):
+                    if team_count in (6, 7, 9):
                         self.assertIn(
                             "Halbfinale", phases,
-                            "hartkodierter 6er-/7er-Gruppen-Split sollte weiterhin ein "
+                            "hartkodierter 6er-/7er-/9er-Gruppen-Split sollte ein "
                             "Halbfinale erzeugen",
                         )
                     else:

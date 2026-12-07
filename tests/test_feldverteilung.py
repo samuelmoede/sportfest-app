@@ -10,6 +10,7 @@ from collections import Counter
 from app.services.assistent_planung_service import baue_runden
 from app.services.schedule_generator_service import (
     _build_pairings,
+    _generate_balanced_pairings,
     _schedule_pairings_into_rounds,
 )
 
@@ -17,13 +18,32 @@ KLASSEN = ["11/1", "11/2", "11/3", "12/1", "12/2", "12/3", "13/1", "13/2", "13/3
 
 
 class FeldverteilungTest(unittest.TestCase):
-    def test_neun_klassen_drei_felder_vier_volle_runden(self):
-        runden = baue_runden("gruppenphase_ko", KLASSEN, [1, 2, 3], 3)
-        gruppenrunden = [r for r in runden if r and r[0]["phase"] == "Gruppenphase"]
-        self.assertEqual(len(gruppenrunden), 4)
-        self.assertTrue(all(len(r) == 3 for r in gruppenrunden))
-        felder = Counter(spiel["feld"] for r in gruppenrunden for spiel in r)
+    def test_neun_klassen_eine_tabelle_drei_felder_vier_volle_runden(self):
+        """Eine gemeinsame Tabelle (12 Spiele) passt in 4 volle Runden."""
+        paarungen = [(a, b, "") for a, b in _generate_balanced_pairings(KLASSEN, 3)]
+        runden = _schedule_pairings_into_rounds(paarungen, KLASSEN, [1, 2, 3])
+        self.assertEqual(len(runden), 4)
+        self.assertTrue(all(len(r) == 3 for r in runden))
+        felder = Counter(f for r in runden for f, _a, _b, _g in r)
         self.assertEqual(felder, Counter({1: 4, 2: 4, 3: 4}))
+
+    def test_neun_klassen_drei_gruppen_je_feld_eine_gruppe(self):
+        """9 Klassen in der Gruppenphase: 3 Gruppen a 3, 3 volle Runden,
+        jede Gruppe bleibt auf ihrem Feld, danach Halbfinale und Finale."""
+        runden = baue_runden("gruppenphase_ko", KLASSEN, [1, 2, 3], 3)
+        gruppenrunden = [r for r in runden if r[0]["phase"] == "Gruppenphase"]
+        self.assertEqual(len(gruppenrunden), 3)
+        self.assertTrue(all(len(r) == 3 for r in gruppenrunden))
+        feld_je_gruppe = {}
+        for runde in gruppenrunden:
+            for spiel in runde:
+                feld_je_gruppe.setdefault(spiel["gruppe"], set()).add(spiel["feld"])
+        self.assertEqual(sorted(feld_je_gruppe), ["A", "B", "C"])
+        self.assertTrue(all(len(felder) == 1 for felder in feld_je_gruppe.values()))
+        spiele = Counter(t for r in gruppenrunden for s in r for t in (s["team_a"], s["team_b"]))
+        self.assertEqual(set(spiele.values()), {2})
+        self.assertEqual([s["phase"] for s in runden[3]], ["Halbfinale", "Halbfinale"])
+        self.assertEqual([s["phase"] for s in runden[4]], ["Finale", "Spiel um Platz 3"])
 
     def test_paarungen_bleiben_gleich(self):
         paarungen = _build_pairings(KLASSEN, 3)

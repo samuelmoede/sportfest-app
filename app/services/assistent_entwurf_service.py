@@ -692,6 +692,22 @@ def _daten_aus_veranstaltung(conn, event_id):
             "art": "Sechskampf" if competition["competition_type"] == "Sechskampf" else "Turnier",
             "disziplinen": "",
         })
+        if einstellung.get("modus") == "gruppenphase_ko" and "ko" not in einstellung:
+            # K.-o.-Haekchen aus den vorhandenen Platzhaltern ableiten, damit
+            # ein abgewaehltes Halbfinale/Spiel um Platz 3 beim Bearbeiten
+            # nicht wieder auftaucht.
+            phasen = {
+                row["phase"] for row in conn.execute(
+                    "SELECT DISTINCT phase FROM slots WHERE competition_id = ? AND slot_typ = 'Spiel'",
+                    (competition["id"],),
+                ).fetchall()
+            }
+            if "Gruppenphase" in phasen:
+                einstellung["ko"] = {
+                    "halbfinale": "Halbfinale" in phasen,
+                    "finale": "Finale" in phasen,
+                    "platz3": "Spiel um Platz 3" in phasen,
+                }
         if competition["teilmannschaft"]:
             teile = parse_teilmannschaften(einstellung.get("teilmannschaften"))
             if competition["teilmannschaft"] not in teile:

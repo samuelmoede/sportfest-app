@@ -46,6 +46,8 @@
     .wiz-badge.is-merged { background: #fef3c7; border-color: #f59e0b; color: #78350f; }
     .wiz-badge.is-show { background: #ede9fe; border-color: #8b5cf6; color: #4c1d95; }
     /* Machbarkeits-Abzeichen: in jedem Schritt, Klick führt zur Vorschau. */
+    .wiz-runden { margin: 6px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--surface-soft); border: 1px solid var(--border); font-size: 0.92rem; }
+    .wiz-runden.is-knapp { background: #fef3c7; border-color: #f59e0b; color: #78350f; }
     .wiz-machbar { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; font-size: 0.85rem; font-weight: 700; text-decoration: none; border: 1px solid; white-space: nowrap; }
     .wiz-machbar.is-ok { background: #dcfce7; border-color: #16a34a; color: #14532d; }
     .wiz-machbar.is-warn { background: #fef3c7; border-color: #f59e0b; color: #78350f; }
@@ -501,6 +503,14 @@
             </div>
             {% set ergebnis = plan.block_ergebnisse.get(bid) if plan else none %}
             {% if ergebnis and ergebnis.ende_min %}<p class="muted" style="margin: 6px 0 0;">Letztes Spiel endet voraussichtlich um <strong>{{ "%02d:%02d"|format(ergebnis.ende_min // 60, ergebnis.ende_min % 60) }}</strong>.</p>{% endif %}
+            {% set ri = ergebnis.runden_info if ergebnis else none %}
+            {% if ri %}
+            <p class="wiz-runden {% if ri.geplant > ri.kapazitaet %}is-knapp{% endif %}">
+                Bei {{ block.spielzeit }} Min. Spielzeit + {{ block.wechselzeit }} Min. Wechsel passen <strong>{{ ri.kapazitaet }} {{ "Runde" if ri.kapazitaet == 1 else "Runden" }}</strong> in {{ block.start }}–{{ block.ende }}.
+                Geplant: <strong>{{ ri.geplant }} {{ "Runde" if ri.geplant == 1 else "Runden" }}</strong> mit {{ ri.spiele }} Spielen{% if ri.ko_runden and ri.gruppen_runden %} ({{ ri.gruppen_runden }} Gruppenrunden + {{ ri.ko_runden }} für Halbfinale/Finale){% endif %}.
+                {% if ri.geplant > ri.kapazitaet %}Es fehlen {{ ri.geplant - ri.kapazitaet }} {{ "Runde" if ri.geplant - ri.kapazitaet == 1 else "Runden" }}.{% elif ri.kapazitaet > ri.geplant %}Noch {{ ri.kapazitaet - ri.geplant }} {{ "Runde" if ri.kapazitaet - ri.geplant == 1 else "Runden" }} frei.{% else %}Passt genau.{% endif %}
+            </p>
+            {% endif %}
             <details class="wiz-erweitert" {% if experte %}open{% endif %}>
                 <summary>Erweiterte Einstellungen</summary>
                 <div class="wiz-grid">
@@ -584,6 +594,20 @@
                         <label>Spiele je Team (Gruppenphase)<input type="number" min="1" name="wb_spt_{{ i }}" value="{{ wb.einstellungen.spiele_pro_team or 2 }}"></label>
                     </div>
                 </details>
+                    {% set ko = pwb.ko_effektiv if pwb and pwb.ko_effektiv else none %}
+                    {% if ko %}
+                    <input type="hidden" name="wb_ko_gesendet_{{ i }}" value="1">
+                    <div style="flex-basis: 100%;">
+                    <p class="muted" style="margin: 4px 0;">Nach der Gruppenphase:</p>
+                    <div class="wiz-chips">
+                        {% for feld, label in [("halbfinale", "Halbfinale"), ("finale", "Finale (Platz 1/2)"), ("platz3", "Spiel um Platz 3/4")] %}
+                        <input type="hidden" name="wb_ko_{{ feld }}_vorher_{{ i }}" value="{{ 1 if ko[feld] else 0 }}">
+                        <label><input type="checkbox" name="wb_ko_{{ feld }}_{{ i }}" value="1" {% if ko[feld] %}checked{% endif %}> {{ label }}</label>
+                        {% endfor %}
+                    </div>
+                    {% if ko.halbfinale %}<p class="muted" style="margin: 4px 0 0;">{% if wb.teams|length == 9 and pwb.hat_gruppen %}3 Gruppen à 3: Halbfinale mit den 3 Gruppensiegern und dem besten Gruppenzweiten.{% elif pwb.hat_gruppen %}2 Gruppen: Halbfinale 1. A gegen 2. B und 1. B gegen 2. A.{% else %}Keine Gruppen: Halbfinale Platz 1 gegen 4 und 2 gegen 3 der Tabelle.{% endif %}</p>{% endif %}
+                    </div>
+                    {% endif %}
             </li>
             {% endfor %}
         </ul>

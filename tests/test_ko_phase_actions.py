@@ -160,9 +160,14 @@ class KoErrorRedirectTests(KoPhaseTestCase):
         return location, parse_qs(urlsplit(location).query)
 
     def test_semifinal_without_groups_reports_error_in_editor(self):
+        """Ohne Gruppen wird das Halbfinale aus der Tabelle besetzt (1-4,
+        2-3); mit weniger als vier Teams geht das nicht -> Fehlermeldung."""
         from app.main import app as fastapi_app
 
         self._make_competition()
+        with get_conn() as conn:
+            conn.execute("DELETE FROM teams WHERE name IN ('B1', 'B2')")
+            conn.commit()
         self._slot("Gruppenphase", None, "A1", "A2", 1, 0, status="beendet")
         self._slot("Halbfinale")
         with TestClient(fastapi_app) as client:
