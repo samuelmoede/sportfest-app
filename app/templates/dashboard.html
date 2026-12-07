@@ -12,7 +12,7 @@
 
     <header class="page-hero dashboard-hero">
         <div class="page-hero-main">
-            <p class="eyebrow">Aktive Veranstaltung</p>
+            <p class="eyebrow">{{ "Kommende Veranstaltung" if event_vorschau else "Aktive Veranstaltung" }}</p>
             <h1>{{ next_event.name if next_event else "Sportfest-Dashboard" }}</h1>
             {% if next_event %}
             <div class="hero-meta">
@@ -24,7 +24,16 @@
             <p class="hero-description">{{ next_event.description }}</p>
             {% endif %}
             <div class="hero-actions">
+                {% if can_access_role(request, "tournament_lead") %}
                 <a class="button primary" href="/events/{{ next_event.id }}">Veranstaltung öffnen</a>
+                <a class="button secondary" href="/spielplan?event_id={{ next_event.id }}">{{ icon("calendar-clock") }} Spielplan</a>
+                {% else %}
+                <a class="button primary" href="/spielplan?event_id={{ next_event.id }}">{{ icon("calendar-clock") }} Spielplan ansehen</a>
+                {% endif %}
+                <a class="button secondary" href="/tabellen?event_id={{ next_event.id }}">{{ icon("list-ordered") }} Tabellen</a>
+                {% if event_vorschau %}
+                <a class="button secondary" href="/">Zur aktiven Veranstaltung</a>
+                {% endif %}
                 {% if next_event.siegerehrung_public %}
                 <a class="button secondary" href="/siegerehrung/{{ next_event.id }}" target="_blank">{{ icon("trophy") }} Siegerehrung ansehen {{ icon("external-link") }}</a>
                 {% endif %}
@@ -173,7 +182,7 @@
             </div>
             <div class="event-compact-list">
                 {% for event in additional_upcoming_events %}
-                <a href="/events/{{ event.id }}">
+                <a href="/?event_id={{ event.id }}">
                     <time>{{ event.event_date }}</time>
                     <span><strong>{{ event.name }}</strong><small>{{ event.competition_count }} Wettbewerbe</small></span>
                     <b aria-hidden="true">›</b>
