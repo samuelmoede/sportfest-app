@@ -36,7 +36,9 @@ from app.services.schedule_generator_service import (
     _hin_rueckrunde_pairings,
     _jeder_gegen_jeden_pairings,
     _schedule_pairings_into_rounds,
+    faire_spiele_je_team,
     halbfinal_notizen,
+    spiele_je_team_neun,
     _split_courts,
 )
 from app.services.schedule_location_service import natural_sort_key
@@ -125,7 +127,9 @@ def _ko_runden(pairings, team_count, court_ids, ko):
     dem Finale)."""
     mehrere_felder = len(court_ids) > 1
     hat_gruppen = any(gruppe for _a, _b, gruppe in pairings)
-    ko = ko_effektiv(ko, hat_gruppen, mehrere_felder)
+    # 9 Teams ohne Gruppen (ab 3 Spielen je Team): Halbfinale wie mit Gruppen
+    # standardmaessig an, nur eben aus der Tabelle.
+    ko = ko_effektiv(ko, hat_gruppen or team_count == 9, mehrere_felder)
     halbfinale = ko["halbfinale"] and (hat_gruppen or team_count >= 4)
     runden = []
     if halbfinale:
@@ -421,9 +425,18 @@ def plane_block(block, eintraege, blocker):
             # Fuer die Haekchen im Assistenten: was tatsaechlich gilt.
             hat_gruppen = any(s.get("gruppe") for runde in eintrag["runden"] for s in runde)
             eintrag["wettbewerb"]["ko_effektiv"] = ko_effektiv(
-                ko_optionen(eintrag["wettbewerb"]["einstellungen"]), hat_gruppen, len(eintrag["felder"]) > 1,
+                ko_optionen(eintrag["wettbewerb"]["einstellungen"]),
+                hat_gruppen or len(eintrag["team_names"]) == 9, len(eintrag["felder"]) > 1,
             )
             eintrag["wettbewerb"]["hat_gruppen"] = hat_gruppen
+            gewuenscht = zahl(eintrag["wettbewerb"]["einstellungen"].get("spiele_pro_team"), 2, 1, 20)
+            anzahl = len(eintrag["team_names"])
+            eintrag["wettbewerb"]["spiele_je_team_neun"] = spiele_je_team_neun(anzahl, gewuenscht)
+            effektiv = spiele_je_team_neun(anzahl, gewuenscht) or faire_spiele_je_team(anzahl, gewuenscht)
+            eintrag["wettbewerb"]["spiele_je_team_effektiv"] = (
+                effektiv if not hat_gruppen or anzahl == 9 else None
+            )
+            eintrag["wettbewerb"]["spiele_je_team_gewuenscht"] = gewuenscht
     slots, schritte = takte_block(
         block["start_min"], block["spielzeit"], block["wechselzeit"], gruppen, blocker,
     )

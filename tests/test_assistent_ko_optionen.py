@@ -112,7 +112,7 @@ class UebernehmenNeunKlassenTest(unittest.TestCase):
             daten["matrix"] = {"Volleyball": ["11", "12", "13"]}
             daten["zusammenlegungen"] = [{"sportart": "Volleyball", "jahrgaenge": ["11", "12", "13"]}]
             key = es.wettbewerb_key("Volleyball", ["11", "12", "13"])
-            daten["wettbewerbe"] = {key: {"ort": "Turnhalle", "modus": "gruppenphase_ko", "spiele_pro_team": 3,
+            daten["wettbewerbe"] = {key: {"ort": "Turnhalle", "modus": "gruppenphase_ko", "spiele_pro_team": 2,
                                           "ko": {"platz3": False}}}
             block = es.neuer_block(daten, "Turnhalle", [key], "08:20", "11:30")
             block["spielzeit"], block["wechselzeit"] = 15, 5
