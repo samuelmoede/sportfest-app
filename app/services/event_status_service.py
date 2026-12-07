@@ -135,6 +135,18 @@ def get_dashboard_event(conn, today):
     return select_default_event(events, today)
 
 
+def get_dashboard_event_by_id(conn, event_id_value):
+    """Veranstaltung fuer das Dashboard per ?event_id= (z.B. aus der Liste
+    "Weitere Veranstaltungen"): nur nicht archivierte Veranstaltungen, sonst
+    None. Aendert nichts an der aktiven Veranstaltung."""
+    try:
+        event_id = int(str(event_id_value).strip())
+    except (TypeError, ValueError):
+        return None
+    events = fetch_events_with_competition_counts(conn, include_archived=False)
+    return next((event for event in events if event["id"] == event_id), None)
+
+
 def get_dashboard_standalone_competitions(conn, today):
     """Analog zu get_dashboard_event, aber fuer einzelne Wettbewerbe mit
     eigenem competition_date statt einer datierten Veranstaltung (Issue

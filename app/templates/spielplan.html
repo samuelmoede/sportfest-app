@@ -66,6 +66,36 @@
 {% endmacro %}
 
 {% block extra_head %}
+<style>
+/* Gleiche Uhrzeit = gleiche Zeile über alle Felder eines Ortes (subgrid), auch
+   wenn eine Karte höher ist. Bewusst hier statt in css/*.css: die Teil-Dateien
+   werden ohne ?v= geladen und könnten alt aus dem Cache kommen. */
+@supports (grid-template-rows: subgrid) {
+    .location-court-board {
+        grid-template-rows: auto repeat(var(--zeit-zeilen, 1), auto);
+        row-gap: 0;
+    }
+    .location-court-board > .court-column {
+        display: grid;
+        grid-row: 1 / -1;
+        grid-template-rows: subgrid;
+        row-gap: 14px;
+        align-self: stretch;
+    }
+    .location-court-board > .court-column > h3 {
+        margin-bottom: 0;
+    }
+    .location-court-board .court-cell {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+    .location-court-board .court-cell > .slot-card {
+        margin-bottom: 0;
+        flex: 1 1 auto;
+    }
+}
+</style>
 {% if beamer_mode and beamer_refresh_seconds %}
 <meta http-equiv="refresh" content="{{ beamer_refresh_seconds }}">
 {% endif %}
@@ -234,12 +264,16 @@
     {% endif %}
 
     {% if section.court_groups %}
-    <div class="schedule-board location-court-board">
+    <div class="schedule-board location-court-board" style="--zeit-zeilen: {{ section.zeit_zeilen|length }};">
         {% for group in section.court_groups %}
         <section class="court-column">
             <h3>{{ group.court.name }}</h3>
-            {% for s in group.slots %}
-            {{ render_slot(s) }}
+            {% for zelle in group.zellen %}
+            <div class="court-cell">
+                {% for s in zelle %}
+                {{ render_slot(s) }}
+                {% endfor %}
+            </div>
             {% endfor %}
         </section>
         {% endfor %}

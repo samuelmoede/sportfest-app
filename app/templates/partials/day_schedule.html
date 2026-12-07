@@ -45,13 +45,26 @@
 {% if day_schedule_compact|default(false) %}
 {% if schedule.timeline %}
 {% if day_schedule_editable|default(false) %}
-<p class="muted">Zeitblöcke lassen sich hier verschieben (in der Mitte ziehen) oder am oberen/unteren Rand verlängern bzw. verkürzen.</p>
+{# Verschieben nur im Bearbeitungsmodus, damit ein Klick/Wisch nicht
+   versehentlich Zeiten aendert. Nach dem Speichern: "Rueckgaengig". #}
+<div class="grobplan-leiste">
+    <button type="button" class="button secondary" data-grobplan-bearbeiten aria-pressed="false">
+        <span data-grobplan-aus>{{ icon("pencil") }} Zeiten bearbeiten</span>
+        <span data-grobplan-an hidden>{{ icon("check") }} Fertig</span>
+    </button>
+    <p class="muted" data-grobplan-aus>Klicken öffnet den Spielplan. Zum Verschieben der Zeitblöcke erst „Zeiten bearbeiten“ wählen.</p>
+    <p class="muted" data-grobplan-an hidden>Bearbeitungsmodus: Zeitblöcke in der Mitte ziehen zum Verschieben, am oberen/unteren Rand ziehen zum Verlängern bzw. Verkürzen.</p>
+</div>
+<div class="grobplan-rueckgaengig" data-grobplan-rueckgaengig role="status" hidden>
+    <span data-grobplan-rueckgaengig-text></span>
+    <button type="button" class="button secondary" data-grobplan-rueckgaengig-knopf>{{ icon("undo-2") }} Rückgängig</button>
+</div>
 <div id="grobplan-warnings" class="validation-box" role="status" hidden>
     <strong>Grobplan prüfen</strong>
     <ul></ul>
 </div>
 {% endif %}
-<div class="day-timeline-wrapper">
+<div class="day-timeline-wrapper"{% if day_schedule_editable|default(false) %} data-grobplan-wrapper{% endif %}>
     <div class="day-timeline">
         <div class="day-timeline-header">
             <div class="day-timeline-corner"></div>
@@ -91,9 +104,10 @@
                          style="top: {{ item.top_percent }}%; height: {{ item.height_percent }}%; left: {{ item.lane_left_percent }}%; width: {{ item.lane_width_percent }}%;"
                          data-grobplan-block
                          data-href="/spielplan?competition_id={{ item.competition_id }}"
-                         role="link" tabindex="0" title="Klicken: Spielplan öffnen · Ziehen: verschieben"
+                         role="link" tabindex="0" title="Klicken: Spielplan öffnen"
                          aria-label="Spielplan für {{ item.name }} öffnen"
                          data-competition-id="{{ item.competition_id }}"
+                         data-name="{{ item.name }}"
                          data-start-minutes="{{ item.block_start_minutes|default(item.start_minutes) }}"
                          data-end-minutes="{{ item.block_end_minutes|default(item.end_minutes) }}"
                          data-offset-start="{{ item.start_minutes - item.block_start_minutes|default(item.start_minutes) }}"
@@ -232,20 +246,100 @@
         sessionStorage.setItem("grobplanMoveWarnings", JSON.stringify(messages));
     }
 
-    async function persistGrobplanBlock(block, startMinutes, endMinutes) {
+    // Bearbeitungsmodus: standardmaessig aus. Bleibt nur ueber das Neuladen
+    // nach dem Speichern erhalten, nicht beim naechsten Besuch der Seite.
+    var wrapper = document.querySelector("[data-grobplan-wrapper]");
+    var bearbeitenKnopf = document.querySelector("[data-grobplan-bearbeiten]");
+    var bearbeiten = false;
+
+    function setBearbeiten(an) {
+        bearbeiten = !!an;
+        if (wrapper) {
+            wrapper.classList.toggle("is-grobplan-bearbeiten", bearbeiten);
+        }
+        if (bearbeitenKnopf) {
+            bearbeitenKnopf.setAttribute("aria-pressed", bearbeiten ? "true" : "false");
+            bearbeitenKnopf.classList.toggle("is-active", bearbeiten);
+        }
+        document.querySelectorAll("[data-grobplan-aus]").forEach(function (el) { el.hidden = bearbeiten; });
+        document.querySelectorAll("[data-grobplan-an]").forEach(function (el) { el.hidden = !bearbeiten; });
+        document.querySelectorAll(".day-timeline-block.is-editable[data-grobplan-block]").forEach(function (block) {
+            block.title = bearbeiten ? "Ziehen: verschieben · Rand ziehen: Länge ändern · Klicken: Spielplan öffnen" : "Klicken: Spielplan öffnen";
+        });
+    }
+
+    if (bearbeitenKnopf) {
+        bearbeitenKnopf.addEventListener("click", function () {
+            setBearbeiten(!bearbeiten);
+        });
+    }
+    setBearbeiten(sessionStorage.getItem("grobplanBearbeiten") === "1");
+    sessionStorage.removeItem("grobplanBearbeiten");
+
+    async function sendeGrobplanZeiten(competitionId, startTime, endTime) {
         var formData = new FormData();
-        formData.append("start_time", minutesToTime(startMinutes));
-        formData.append("end_time", minutesToTime(endMinutes));
-        var response = await fetch("/competition/" + block.dataset.competitionId + "/update-schedule-block", {
+        formData.append("start_time", startTime);
+        formData.append("end_time", endTime);
+        var response = await fetch("/competition/" + competitionId + "/update-schedule-block", {
             method: "POST",
             body: formData
         });
         if (!response.ok) {
             throw new Error("Zeitblock konnte nicht gespeichert werden.");
         }
-        var result = await response.json();
+        return response.json();
+    }
+
+    async function persistGrobplanBlock(block, startMinutes, endMinutes) {
+        var result = await sendeGrobplanZeiten(
+            block.dataset.competitionId, minutesToTime(startMinutes), minutesToTime(endMinutes)
+        );
         showGrobplanWarnings((result.warnings || []).map(function (warning) { return warning.message; }));
+        if (result.vorher && result.vorher.start_time && result.vorher.end_time) {
+            sessionStorage.setItem("grobplanRueckgaengig", JSON.stringify({
+                id: block.dataset.competitionId,
+                name: block.dataset.name || "Zeitblock",
+                vorher: result.vorher,
+                nachher: result.nachher || null
+            }));
+        }
+        sessionStorage.setItem("grobplanBearbeiten", "1");
         window.location.reload();
+    }
+
+    // "Rueckgaengig" fuer die letzte Verschiebung (nur direkt nach dem Speichern).
+    var rueckgaengigBox = document.querySelector("[data-grobplan-rueckgaengig]");
+    var gespeicherteAenderung = sessionStorage.getItem("grobplanRueckgaengig");
+    sessionStorage.removeItem("grobplanRueckgaengig");
+    if (rueckgaengigBox && gespeicherteAenderung) {
+        try {
+            var aenderung = JSON.parse(gespeicherteAenderung);
+            var text = "„" + aenderung.name + "“ ";
+            if (aenderung.nachher) {
+                text += "liegt jetzt bei " + aenderung.nachher.start_time + "–" + aenderung.nachher.end_time;
+            } else {
+                text += "wurde geändert";
+            }
+            text += " (vorher " + aenderung.vorher.start_time + "–" + aenderung.vorher.end_time + ").";
+            rueckgaengigBox.querySelector("[data-grobplan-rueckgaengig-text]").textContent = text;
+            rueckgaengigBox.hidden = false;
+            var rueckgaengigKnopf = rueckgaengigBox.querySelector("[data-grobplan-rueckgaengig-knopf]");
+            rueckgaengigKnopf.addEventListener("click", function () {
+                rueckgaengigKnopf.disabled = true;
+                sendeGrobplanZeiten(aenderung.id, aenderung.vorher.start_time, aenderung.vorher.end_time)
+                    .then(function (result) {
+                        showGrobplanWarnings((result.warnings || []).map(function (warning) { return warning.message; }));
+                        sessionStorage.setItem("grobplanBearbeiten", bearbeiten ? "1" : "0");
+                        window.location.reload();
+                    })
+                    .catch(function (error) {
+                        rueckgaengigKnopf.disabled = false;
+                        alert(error.message);
+                    });
+            });
+        } catch (error) {
+            rueckgaengigBox.hidden = true;
+        }
     }
 
     document.querySelectorAll(".day-timeline-block.is-editable[data-grobplan-block]").forEach(function (block) {
@@ -344,6 +438,17 @@
             });
         }
 
+        document.addEventListener("keydown", function (event) {
+            if (event.key === "Escape" && dragMode) {
+                // Ziehen abbrechen: Block springt zurueck, nichts wird gespeichert.
+                delete block.dataset.previewStart;
+                delete block.dataset.previewEnd;
+                applyPreview(originStart, originEnd);
+                movedPixels = true;
+                onPointerUp();
+            }
+        });
+
         block.addEventListener("keydown", function (event) {
             if ((event.key === "Enter" || event.key === " ") && block.dataset.href) {
                 event.preventDefault();
@@ -351,8 +456,18 @@
             }
         });
 
+        // Ausserhalb des Bearbeitungsmodus ist der Block nur ein Link.
+        block.addEventListener("click", function (event) {
+            if (bearbeiten || event.target.closest("a, [data-aufholen-href]")) {
+                return;
+            }
+            if (block.dataset.href) {
+                window.location.href = block.dataset.href;
+            }
+        });
+
         block.addEventListener("pointerdown", function (event) {
-            if (event.target.closest("a, [data-aufholen-href]")) {
+            if (!bearbeiten || event.button > 0 || event.target.closest("a, [data-aufholen-href]")) {
                 return;
             }
             var handle = event.target.closest("[data-grobplan-handle]");
@@ -360,6 +475,8 @@
             pointerId = event.pointerId;
             startY = event.clientY;
             movedPixels = false;
+            delete block.dataset.previewStart;
+            delete block.dataset.previewEnd;
             originStart = Number(block.dataset.startMinutes);
             originEnd = Number(block.dataset.endMinutes);
             block.setPointerCapture(pointerId);

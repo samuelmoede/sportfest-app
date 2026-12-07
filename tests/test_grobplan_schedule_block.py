@@ -92,6 +92,30 @@ class GrobplanScheduleBlockTests(unittest.TestCase):
         self.assertEqual(body["warnings"], [])
         self.assertEqual(self._get_times(self.competition_id), ("10:15", "11:15"))
 
+    def test_returns_previous_times_for_undo(self):
+        """Der Tagesplan bietet nach dem Verschieben "Rueckgaengig" an und
+        braucht dafuer die Zeiten vor der Aenderung."""
+        from fastapi.testclient import TestClient
+
+        from app.main import app as fastapi_app
+
+        with TestClient(fastapi_app) as client:
+            response = client.post(
+                f"/competition/{self.competition_id}/update-schedule-block",
+                data={"start_time": "10:15", "end_time": "11:15"},
+            )
+            body = response.json()
+            self.assertEqual(body["vorher"], {"start_time": "09:00", "end_time": "10:00"})
+            self.assertEqual(body["nachher"], {"start_time": "10:15", "end_time": "11:15"})
+
+            # Rueckgaengig = dieselbe Anfrage mit den alten Zeiten.
+            client.post(
+                f"/competition/{self.competition_id}/update-schedule-block",
+                data=body["vorher"],
+            )
+
+        self.assertEqual(self._get_times(self.competition_id), ("09:00", "10:00"))
+
     def test_reports_conflict_at_same_location_without_blocking_save(self):
         from fastapi.testclient import TestClient
 

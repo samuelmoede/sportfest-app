@@ -480,20 +480,60 @@
     color: var(--muted);
 }
 
+/* Tagesplan: Ziehen nur im Bearbeitungsmodus ("Zeiten bearbeiten"),
+   sonst verhaelt sich der Block wie ein Link (und das Handy darf scrollen). */
 .day-timeline-block.is-editable {
+    cursor: pointer;
+}
+
+.is-grobplan-bearbeiten .day-timeline-block.is-editable {
     cursor: grab;
     touch-action: none;
     user-select: none;
+    outline: 2px dashed color-mix(in srgb, var(--block-color, var(--blue)) 70%, transparent);
+    outline-offset: -2px;
 }
 
-.day-timeline-block.is-editable.is-dragging {
+.is-grobplan-bearbeiten .day-timeline-block.is-editable.is-dragging {
     cursor: grabbing;
     z-index: 3;
     box-shadow: 0 4px 14px rgba(23, 32, 51, 0.18);
 }
 
-.day-timeline-block.is-editable:hover {
-    cursor: pointer;
+.grobplan-leiste {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    margin: 0 0 10px;
+}
+
+.grobplan-leiste p {
+    margin: 0;
+    flex: 1 1 260px;
+}
+
+.grobplan-leiste .button.is-active {
+    background: var(--blue-soft);
+    border-color: var(--blue);
+}
+
+.grobplan-rueckgaengig {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    margin: 0 0 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--blue);
+    border-radius: 8px;
+    background: var(--surface-soft);
+}
+
+.grobplan-rueckgaengig[hidden],
+.grobplan-leiste [hidden] {
+    display: none;
 }
 
 .day-timeline-block-head {
@@ -571,12 +611,17 @@
 }
 
 .day-timeline-resize-handle {
+    display: none;
     position: absolute;
     left: 0;
     right: 0;
     height: 6px;
     cursor: ns-resize;
     z-index: 1;
+}
+
+.is-grobplan-bearbeiten .day-timeline-resize-handle {
+    display: block;
 }
 
 .day-timeline-resize-handle.handle-start {
