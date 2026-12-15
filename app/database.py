@@ -203,6 +203,7 @@ def init_db(db_path=None):
             teilmannschaft TEXT,
             game_duration_seconds INTEGER,
             tiebreak_order TEXT,
+            einspielzeit_minuten INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY (event_id) REFERENCES events(id)
         );
 
@@ -678,6 +679,11 @@ def init_db(db_path=None):
         # NULL heisst: bisherige Standardreihenfolge, unveraendert.
         if "tiebreak_order" not in competition_columns:
             conn.execute("ALTER TABLE competitions ADD COLUMN tiebreak_order TEXT")
+
+        # Einspielzeit vor dem ersten Spiel eines Zeitblocks (Minuten ab
+        # Blockbeginn, z.B. nur Tischtennis). 0 = Spiele ab Blockbeginn.
+        if "einspielzeit_minuten" not in competition_columns:
+            conn.execute("ALTER TABLE competitions ADD COLUMN einspielzeit_minuten INTEGER NOT NULL DEFAULT 0")
 
         # Wettbewerbe einer bereits archivierten Veranstaltung nachziehen (z.B.
         # Altdaten von vor Einfuehrung der automatischen Kaskade in

@@ -358,6 +358,31 @@ def split_block_segments(start_minutes, end_minutes, segments):
     return display_start, display_end, inside, separate
 
 
+def _setze_einspielen(entry, competition):
+    """Einspielzeit am Anfang des Blocks (Minuten ab Beginn des
+    Zeitfensters, siehe competitions.einspielzeit_minuten): als heller,
+    gestreifter Abschnitt oben im Block, Lage in Prozent des angezeigten
+    Blocks."""
+    try:
+        minuten = int(competition.get("einspielzeit_minuten") or 0)
+    except (TypeError, ValueError):
+        minuten = 0
+    if minuten <= 0:
+        return
+    beginn = entry.get("block_start_minutes", entry["start_minutes"])
+    von = max(beginn, entry["start_minutes"])
+    bis = min(beginn + minuten, entry["end_minutes"])
+    if bis <= von:
+        return
+    laenge = max(entry["end_minutes"] - entry["start_minutes"], 1)
+    entry["einspielen"] = {
+        "time": f"{_clock_minutes(beginn)}–{_clock_minutes(beginn + minuten)}",
+        "minuten": minuten,
+        "top_percent": (von - entry["start_minutes"]) / laenge * 100,
+        "height_percent": (bis - von) / laenge * 100,
+    }
+
+
 def build_day_timeline(columns, competitions, now=None, slots=None, programmpunkte=None,
                        delay_now=None):
     """Zeitproportionale Kalenderansicht fuer den Dashboard-Tagesplan:
@@ -474,6 +499,7 @@ def build_day_timeline(columns, competitions, now=None, slots=None, programmpunk
             entries[-1]["verspaetung"] = block_verspaetung(
                 slots_by_competition.get(competition_id, []) + final_slots, delay_now
             )
+        _setze_einspielen(entries[-1], competition)
 
     # Programmpunkte der Veranstaltung (z.B. die gemeinsame Eroeffnung)
     # erscheinen in jeder Spalte, fuer deren Jahrgang sie gelten, auch wenn

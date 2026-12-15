@@ -568,6 +568,7 @@
                 <label>bis<input type="time" name="block_ende_{{ bid }}" value="{{ block.ende }}"></label>
                 <label>Spielzeit (Min.)<input type="number" min="1" name="block_spielzeit_{{ bid }}" value="{{ block.spielzeit }}"></label>
                 <label>Wechselzeit (Min.)<input type="number" min="0" name="block_wechselzeit_{{ bid }}" value="{{ block.wechselzeit }}"></label>
+                <label title="Zeit vor dem ersten Spiel, z. B. zum Einspielen. Gilt nur für diesen Zeitblock und erscheint im Tagesplan.">Einspielzeit (Min.)<input type="number" min="0" name="block_einspielzeit_{{ bid }}" value="{{ block.einspielzeit|default(0) }}"></label>
                 {% if block.wettbewerbe|length > 1 %}
                 <label>Reihenfolge<select name="block_ablauf_{{ bid }}">{% for key, label in ablaeufe.items() %}<option value="{{ key }}" {% if key == block.ablauf %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
                 {% else %}
@@ -589,7 +590,7 @@
             {% set ri = ergebnis.runden_info if ergebnis else none %}
             {% if ri %}
             <p class="wiz-runden {% if ri.geplant > ri.kapazitaet %}is-knapp{% endif %}">
-                Bei {{ block.spielzeit }} Min. Spielzeit + {{ block.wechselzeit }} Min. Wechsel passen <strong>{{ ri.kapazitaet }} {{ "Runde" if ri.kapazitaet == 1 else "Runden" }}</strong> in {{ block.start }}–{{ block.ende }}.
+                {% if block.einspielzeit %}Nach {{ block.einspielzeit }} Min. Einspielen beginnt das erste Spiel um <strong>{{ "%02d:%02d"|format(ergebnis.spielbeginn_min // 60, ergebnis.spielbeginn_min % 60) if ergebnis.spielbeginn_min is not none else block.start }}</strong>. {% endif %}Bei {{ block.spielzeit }} Min. Spielzeit + {{ block.wechselzeit }} Min. Wechsel passen <strong>{{ ri.kapazitaet }} {{ "Runde" if ri.kapazitaet == 1 else "Runden" }}</strong> in {{ block.start }}–{{ block.ende }}.
                 Geplant: <strong>{{ ri.geplant }} {{ "Runde" if ri.geplant == 1 else "Runden" }}</strong> mit {{ ri.spiele }} Spielen{% if ri.ko_runden and ri.gruppen_runden %} ({{ ri.gruppen_runden }} {{ "Vorrunden" if ri.platzierung else "Gruppenrunden" }} + {{ ri.ko_runden }} für {{ "Platzierungsrunde/Finale" if ri.platzierung else "Halbfinale/Finale" }}){% endif %}.
                 {% if ergebnis.ende_min %}Letztes Spiel endet um <strong>{{ "%02d:%02d"|format(ergebnis.ende_min // 60, ergebnis.ende_min % 60) }}</strong>. {% endif %}{% if ri.geplant > ri.kapazitaet %}Es fehlen {{ ri.geplant - ri.kapazitaet }} {{ "Runde" if ri.geplant - ri.kapazitaet == 1 else "Runden" }}.{% elif ri.kapazitaet > ri.geplant %}Noch {{ ri.kapazitaet - ri.geplant }} {{ "Runde" if ri.kapazitaet - ri.geplant == 1 else "Runden" }} frei.{% else %}Passt genau.{% endif %}
             </p>
