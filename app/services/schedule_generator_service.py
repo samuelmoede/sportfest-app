@@ -5,6 +5,7 @@ import random
 from typing import List
 
 from app.database import get_conn
+from app.services.tiebreak_service import los_wert
 from app.services.schedule_location_service import (
     filter_court_ids_for_competition,
     schedule_planning_available,
@@ -289,7 +290,7 @@ def halbfinal_paarungen(tabellen):
     Drei Gruppen (9 Teams): die drei Gruppensieger und der beste Gruppenzweite
     ziehen ein. Gruppensieger und -zweite werden gruppenuebergreifend nach
     Punkten, Differenz und erzielten Punkten/Toren verglichen (bei voelligem
-    Gleichstand entscheidet die Gruppenreihenfolge A, B, C). HF1 = bester
+    Gleichstand entscheidet das Los). HF1 = bester
     Gruppensieger gegen besten Zweiten; kommt der Zweite aus derselben Gruppe,
     spielt stattdessen der zweitbeste Gruppensieger gegen ihn (kein Wieder-
     sehen aus der Gruppe). HF2 = die beiden uebrigen Gruppensieger.
@@ -313,8 +314,15 @@ def halbfinal_paarungen(tabellen):
 
     def rangfolge(platz):
         eintraege = [(g, tabellen[g][platz]) for g in namen]
-        # stabil: bei Gleichstand bleibt die Gruppenreihenfolge
-        return sorted(eintraege, key=lambda e: _vergleichswert(e[1]), reverse=True)
+        # Bei voelligem Gleichstand entscheidet das Los (fest je Teams).
+        seed = "HF|" + "|".join(sorted(str(e[1]["team_id"]) for e in eintraege))
+        return sorted(
+            eintraege,
+            key=lambda e: (
+                tuple(-wert for wert in _vergleichswert(e[1])),
+                los_wert(seed, e[1]["team_id"]),
+            ),
+        )
 
     sieger = rangfolge(0)[:3]
     zweiter_gruppe, zweiter = rangfolge(1)[0]

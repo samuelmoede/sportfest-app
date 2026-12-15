@@ -11,6 +11,7 @@ from typing import Callable, List, Optional
 
 from app.services.competition_name_service import freier_competition_name
 from app.services.schedule_location_service import get_effective_competition_location
+from app.services.tiebreak_service import los_wert
 
 
 def parse_final_source_ids(value) -> List[int]:
@@ -114,27 +115,7 @@ def _open_games(conn, competition_id: int) -> int:
     ).fetchone()["n"]
 
 
-def _ungeloester_gleichstand_oben(conn, competition_id: int, calculate_table) -> bool:
-    """True, wenn die Tabelle eines Wettbewerbs ohne K.-o.-Spiele oben einen
-    nicht aufloesbaren Gleichstand hat (z.B. Zyklus A schlaegt B, B schlaegt
-    C, C schlaegt A mit gleichen Ergebnissen). Die Tabelle ordnet dann
-    alphabetisch - fuers Finale soll das nicht still entscheiden."""
-    if calculate_table is None:
-        return False
-    ko_spiele = conn.execute(
-        """
-        SELECT COUNT(*) AS n FROM slots
-        WHERE competition_id = ? AND slot_typ = 'Spiel' AND phase != 'Gruppenphase'
-        """,
-        (competition_id,),
-    ).fetchone()["n"]
-    if ko_spiele:
-        return False
-    tabelle = calculate_table(competition_id)
-    return bool(tabelle) and "alphabetisch" in (tabelle[0].get("tie_note") or "")
-
-
-def _schulpokal_jahrgang_winner(conn, source, calculate_event_overall_ranking, calculate_table=None):
+def _schulpokal_jahrgang_winner(conn, source, calculate_event_overall_ranking):
     """Beim Schulpokal gibt es einen Sieger je Jahrgang aus allen
     Wettbewerben dieses Jahrgangs (z.B. Volleyball + Tischtennis), siehe
     calculate_event_overall_ranking. Liefert (team_id, meldung)."""
@@ -150,26 +131,18 @@ def _schulpokal_jahrgang_winner(conn, source, calculate_event_overall_ranking, c
         open_games = _open_games(conn, competition["id"])
         if open_games:
             return None, f'In "{competition["name"]}" sind noch {open_games} Spiele offen.'
-        if _ungeloester_gleichstand_oben(conn, competition["id"], calculate_table):
-            return None, (
-                f'In "{competition["name"]}" ist der Gleichstand an der Tabellenspitze nicht '
-                "auflösbar (Reihenfolge nur alphabetisch). Bitte den Finalisten im "
-                "Spielplan von Hand eintragen."
-            )
     label = f"Gesamtwertung Jahrgang {source['jahrgang']}"
     for group in calculate_event_overall_ranking(source["event_id"]):
         if group["year_group"] == label and group["rows"]:
             winner = group["rows"][0]
-            gleichauf = [
-                row["team"] for row in group["rows"]
-                if row.get("place") == 1 and winner.get("place") == 1
-            ]
+            # Teilen sich mehrere Klassen Platz 1 der Gesamtwertung, entscheidet
+            # das Los (fest je Klassen) - nichts wird von Hand gesetzt.
+            gleichauf = [row for row in group["rows"] if row.get("place") == winner.get("place")]
             if len(gleichauf) > 1:
-                return None, (
-                    f"Jahrgang {source['jahrgang']}: {', '.join(gleichauf)} liegen in der "
-                    "Gesamtwertung gleichauf auf Platz 1. Bitte den Finalisten im "
-                    "Spielplan von Hand eintragen."
+                seed = f"Jahrgangsfinale|{source['event_id']}|{source['jahrgang']}|" + "|".join(
+                    sorted(str(row["team_id"]) for row in gleichauf)
                 )
+                winner = min(gleichauf, key=lambda row: los_wert(seed, row["team_id"]))
             if winner.get("total_points"):
                 return winner["team_id"], None
     return None, f"Für Jahrgang {source['jahrgang']} gibt es noch keine Ergebnisse."
@@ -221,7 +194,7 @@ def fill_jahrgangsfinale(
             return ["Einer der Wettbewerbe wurde nicht gefunden."]
         if use_jahrgang_winner:
             team_id, message = _schulpokal_jahrgang_winner(
-                conn, source, calculate_event_overall_ranking, calculate_table
+                conn, source, calculate_event_overall_ranking
             )
             if message:
                 return [message]

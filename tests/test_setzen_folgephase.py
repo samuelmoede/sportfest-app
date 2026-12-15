@@ -254,15 +254,21 @@ class JahrgangsfinaleSetzenTest(_Basis):
         self.assertIn("finale_hinweis", ziel)
         self.assertEqual(self.paarungen(final_id, "Finale"), [(None, None)])
 
-    def test_zyklus_an_der_spitze_wird_nicht_alphabetisch_entschieden(self):
+    def test_zyklus_an_der_spitze_entscheidet_das_los(self):
+        from app.main import calculate_table
+
         self.spiel(7, "Gruppenphase", None, "7a", "7b", 1, 0, "beendet")
         self.spiel(7, "Gruppenphase", None, "7b", "7c", 1, 0, "beendet")
         self.spiel(7, "Gruppenphase", None, "7c", "7a", 1, 0, "beendet")
+        tabelle = calculate_table(7)
+        self.assertIn("per Los", tabelle[0]["tie_note"])
         final_id = self._finale()
         ziel = self.post(f"/competition/{final_id}/jahrgangsfinale/besetzen")
-        self.assertIn("finale_hinweis", ziel)
-        self.assertIn("alphabetisch", parse_qs(urlsplit(ziel).query)["finale_hinweis"][0])
-        self.assertEqual(self.paarungen(final_id, "Finale"), [(None, None)])
+        self.assertIn("finale_ok", ziel)
+        # Der Losgewinner der Tabelle steht im Finale - nichts von Hand.
+        self.assertEqual(self.paarungen(final_id, "Finale"), [(tabelle[0]["team"], "8a")])
+        # Das Los ist fest: gleiche Daten, gleiche Reihenfolge.
+        self.assertEqual([r["team"] for r in calculate_table(7)], [r["team"] for r in tabelle])
 
     def test_eindeutiger_sieger_wird_eingetragen(self):
         self.spiel(7, "Gruppenphase", None, "7a", "7b", 1, 0, "beendet")
@@ -272,6 +278,41 @@ class JahrgangsfinaleSetzenTest(_Basis):
         ziel = self.post(f"/competition/{final_id}/jahrgangsfinale/besetzen")
         self.assertIn("finale_ok", ziel)
         self.assertEqual(self.paarungen(final_id, "Finale"), [("7a", "8a")])
+
+
+class LosentscheidTest(unittest.TestCase):
+    def test_los_nicht_alphabetisch_aber_fest(self):
+        from app.services.tiebreak_service import los_schluessel
+
+        reihenfolgen = set()
+        for wettbewerb in range(1, 30):
+            teams = ["A", "B", "C"]
+            reihenfolge = tuple(sorted(
+                teams, key=lambda t: los_schluessel({"id": wettbewerb}, teams, t)
+            ))
+            nochmal = tuple(sorted(
+                teams, key=lambda t: los_schluessel({"id": wettbewerb}, teams, t)
+            ))
+            self.assertEqual(reihenfolge, nochmal)
+            reihenfolgen.add(reihenfolge)
+        # Ueber viele Wettbewerbe gewinnt nicht immer dasselbe Team.
+        self.assertGreater(len({r[0] for r in reihenfolgen}), 1)
+
+    def test_halbfinale_bester_zweiter_bei_gleichstand_per_los(self):
+        from app.services.schedule_generator_service import halbfinal_paarungen
+
+        def zeile(team_id, pkt, diff=0, plus=0):
+            return {"team_id": team_id, "pkt": pkt, "diff": diff, "plus": plus}
+
+        tabellen = {
+            "A": [zeile("a1", 4, 3), zeile("a2", 2, 1, 3), zeile("a3", 0)],
+            "B": [zeile("b1", 4, 2), zeile("b2", 2, 1, 3), zeile("b3", 0)],
+            "C": [zeile("c1", 4, 1), zeile("c2", 2, 1, 3), zeile("c3", 0)],
+        }
+        erste = halbfinal_paarungen(tabellen)
+        self.assertEqual(erste, halbfinal_paarungen(tabellen))
+        zweiter = erste[0][1]
+        self.assertIn(zweiter, ("a2", "b2", "c2"))
 
 
 if __name__ == "__main__":

@@ -35,7 +35,7 @@ from app.services.icon_service import icon_svg
 from app.services.web_app_service import manifest_json, manifest_version
 from app.services.competition_name_service import competition_name_vergeben
 from markupsafe import Markup
-from app.services.tiebreak_service import competition_tiebreak_order, resolve_with_order
+from app.services.tiebreak_service import competition_tiebreak_order, los_schluessel, resolve_with_order
 from app.services import gesamtwertung_service
 from app.services.regeln_service import regeln_hinweise
 from app.routes.zeitplan import create_router as create_zeitplan_router
@@ -1257,8 +1257,8 @@ TIE_BREAK_LABELS = {
     "mini_pkt": "Platzierung durch Punkte im direkten Vergleich der punktgleichen Teams entschieden",
     "mini_diff": "Platzierung durch Tordifferenz im direkten Vergleich der punktgleichen Teams entschieden",
     "mini_tore": "Platzierung durch Tore im direkten Vergleich der punktgleichen Teams entschieden",
-    "unentschieden": "Punktgleichstand ohne eindeutige Entscheidung – Reihenfolge alphabetisch",
-    "zyklus": "Zyklischer Gleichstand (z.B. A schlägt B, B schlägt C, C schlägt A) – keine eindeutige Auflösung möglich, Reihenfolge alphabetisch",
+    "unentschieden": "Punktgleichstand ohne eindeutige Entscheidung – per Los entschieden",
+    "zyklus": "Zyklischer Gleichstand (z.B. A schlägt B, B schlägt C, C schlägt A) – keine eindeutige Auflösung möglich, per Los entschieden",
 }
 
 
@@ -1298,9 +1298,9 @@ def _resolve_points_tied_group(rows_group, slots, competition):
     dabei noch nicht getrennt (z.B. weil zwei Teams nie gegeneinander gespielt haben) -
     per Gesamttabelle-Tordifferenz und -Toren. Bleiben Teams auch danach gleichauf
     (z.B. ein echter Zyklus A schlaegt B, B schlaegt C, C schlaegt A), werden sie
-    explizit als unaufloesbar markiert statt eine der Reihenfolgen als vermeintlich
-    "entschieden" auszugeben. Setzt row['tie_note'] direkt und gibt die neu
-    sortierten Zeilen zurueck."""
+    als unaufloesbar markiert und ihre Reihenfolge per Los bestimmt
+    (tiebreak_service.los_schluessel - fest, nicht alphabetisch). Setzt
+    row['tie_note'] direkt und gibt die neu sortierten Zeilen zurueck."""
     if len(rows_group) < 2:
         for row in rows_group:
             row["tie_note"] = None
@@ -1314,7 +1314,7 @@ def _resolve_points_tied_group(rows_group, slots, competition):
         row = rows_by_team[team]
         return (
             -mini[team]["pkt"], -mini[team]["diff"], -mini[team]["plus"],
-            -row["diff"], -row["plus"], team.lower(),
+            -row["diff"], -row["plus"], los_schluessel(competition, team_names, team),
         )
 
     ordered = sorted(team_names, key=sort_key)
