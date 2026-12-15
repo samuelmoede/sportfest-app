@@ -9,7 +9,9 @@ _resolve_points_tied_group in main.py, das dafuer unveraendert bleibt.
 Ist eine Reihenfolge gespeichert, sortiert resolve_with_order die
 punktgleichen Teams exakt in dieser Reihenfolge. Der direkte Vergleich ist
 dabei wie bisher eine Mini-Tabelle (Punkte, Tordifferenz, Tore) nur aus den
-Spielen der punktgleichen Teams untereinander."""
+Spielen der punktgleichen Teams untereinander. Bleibt danach noch ein
+Gleichstand, entscheidet das Los (los_schluessel)."""
+import hashlib
 
 TIEBREAK_KRITERIEN = {
     "direkter_vergleich": "Direkter Vergleich",
@@ -23,11 +25,30 @@ _NOTES = {
     "tordifferenz": "Platzierung durch Tordifferenz entschieden",
     "tore": "Platzierung durch Anzahl geschossener Tore entschieden",
 }
-_UNRESOLVED = "Punktgleichstand ohne eindeutige Entscheidung – Reihenfolge alphabetisch"
+_UNRESOLVED = "Punktgleichstand ohne eindeutige Entscheidung – per Los entschieden"
 _CYCLE = (
     "Zyklischer Gleichstand (z.B. A schlägt B, B schlägt C, C schlägt A) – keine "
-    "eindeutige Auflösung möglich, Reihenfolge alphabetisch"
+    "eindeutige Auflösung möglich, per Los entschieden"
 )
+
+
+def los_schluessel(competition, team_namen, team):
+    """Letztes Kriterium bei voelligem Gleichstand: Losentscheid (Samuel,
+    2026-12-15: nichts von Hand setzen). Das Los ist zufaellig, aber fest:
+    es haengt nur vom Wettbewerb und den gleichauf liegenden Teams ab, damit
+    sich die Tabelle nicht bei jedem Neuladen aendert und Besetzung und
+    Anzeige immer dieselbe Reihenfolge zeigen."""
+    try:
+        wettbewerb = competition["id"]
+    except (KeyError, IndexError, TypeError):
+        wettbewerb = ""
+    return los_wert(f"{wettbewerb}|{'|'.join(sorted(team_namen))}", team)
+
+
+def los_wert(seed, eintrag):
+    """Fester Zufallswert (Hex-Text) fuer `eintrag` innerhalb einer Auslosung
+    `seed` - kleiner zieht das bessere Los."""
+    return hashlib.sha256(f"{seed}#{eintrag}".encode("utf-8")).hexdigest()
 
 
 def parse_tiebreak_order(value):
@@ -98,7 +119,10 @@ def resolve_with_order(rows_group, slots, competition, order, mini_league_stats)
                 values.append(-rows_by_team[team]["plus"])
         return tuple(values)
 
-    ordered = sorted(team_names, key=lambda team: (criterion_values(team), team.lower()))
+    ordered = sorted(
+        team_names,
+        key=lambda team: (criterion_values(team), los_schluessel(competition, team_names, team)),
+    )
 
     notes = {}
     i = 0

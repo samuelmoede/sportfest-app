@@ -333,7 +333,7 @@ def takte_block(start, spielzeit, wechselzeit, gruppen, blocker):
 def block_kapazitaet(block, blocker, jahrgaenge):
     """Wie viele Runden (Spielzeit + Wechselzeit) passen in den Zeitblock,
     wenn Programmpunkte/Puffer dieser Jahrgaenge freigehalten werden."""
-    start, ende = block.get("start_min"), block.get("ende_min")
+    start, ende = spielbeginn(block), block.get("ende_min")
     if start is None or ende is None or ende <= start:
         return 0
     relevante = _blocker_fuer(blocker, jahrgaenge)
@@ -385,7 +385,16 @@ def _block_daten(block, grunddaten):
         "ablauf": block.get("ablauf") if block.get("ablauf") in ABLAEUFE else "abwechselnd",
         "spielzeit": zahl(block.get("spielzeit"), DEFAULT_GAME_DURATION_MINUTES, 1, 240),
         "wechselzeit": zahl(block.get("wechselzeit"), DEFAULT_CHANGEOVER_DURATION_MINUTES, 0, 120),
+        "einspielzeit": zahl(block.get("einspielzeit"), 0, 0, 180),
     }
+
+
+def spielbeginn(block):
+    """Erstes Spiel eines Zeitblocks: Blockbeginn plus Einspielzeit (z.B.
+    30 Min. Einspielen nur beim Tischtennis in der Mensa)."""
+    if block.get("start_min") is None:
+        return None
+    return block["start_min"] + (block.get("einspielzeit") or 0)
 
 
 def _blocker_liste(daten):
@@ -487,7 +496,7 @@ def plane_block(block, eintraege, blocker):
             )
             eintrag["wettbewerb"]["spiele_je_team_gewuenscht"] = gewuenscht
     slots, schritte = takte_block(
-        block["start_min"], block["spielzeit"], block["wechselzeit"], gruppen, blocker,
+        spielbeginn(block), block["spielzeit"], block["wechselzeit"], gruppen, blocker,
     )
     ende_min = max((s["ende_min"] for s in slots), default=block["start_min"])
     return {"slots": slots, "schritte": schritte, "ende_min": ende_min, "fehler": fehler, "gruppen": gruppen}
@@ -804,6 +813,7 @@ def plane(conn, daten, stamm, belegung=None):
                 )
         ergebnis = plane_block(block, block_eintraege, blocker)
         ergebnis["runden_info"] = runden_info(block, block_eintraege, blocker, ergebnis)
+        ergebnis["spielbeginn_min"] = spielbeginn(block)
         for e in block_eintraege:
             wb = e["wettbewerb"]
             if wb["einstellungen"]["art"] == "Sechskampf" or "ablauf_optionen" in wb:
@@ -1184,6 +1194,16 @@ def _ueberzug_hinweis(block, eintraege, blocker, ergebnis):
                 "label": "Wechselzeit auf 1 Min. kürzen", "aktion": "block_wechselzeit",
                 "werte": {"block": block["id"], "wechselzeit": 1},
             })
+    if block.get("einspielzeit"):
+        # Groesste Einspielzeit (in 5-Minuten-Schritten), mit der es passt.
+        for einspielzeit in range((block["einspielzeit"] - 1) // 5 * 5, -1, -5):
+            fits, _ = _passt(block, eintraege, blocker, einspielzeit=einspielzeit)
+            if fits:
+                vorschlaege.append({
+                    "label": f"Einspielzeit auf {einspielzeit} Min. kürzen", "aktion": "block_einspielzeit",
+                    "werte": {"block": block["id"], "einspielzeit": einspielzeit},
+                })
+                break
     neues_ende = -(-ergebnis["ende_min"] // 5) * 5
     if neues_ende < TAGESENDE_MIN:
         # Ein Block über Mitternacht ist kein sinnvoller Vorschlag ("bis 29:00").
@@ -1423,6 +1443,7 @@ def baue_tagesplan(daten, eintraege, slots, showspiele, blocker):
             "year_column": _spalte(daten, eintrag["wettbewerb"]),
             "location": eintrag["wettbewerb"]["einstellungen"]["ort"],
             "start_time": block["start"], "end_time": block["ende"],
+            "einspielzeit_minuten": block.get("einspielzeit") or 0,
             "final_source_ids": "",
         })
     for show in showspiele:

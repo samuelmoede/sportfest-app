@@ -2,6 +2,13 @@
 {% set show_day_delay = can_access_role(request, "tournament_lead") %}
 {% macro render_block_content(item, editable=false, show_delay=false) %}
 {% set segments = item.segments if item.segments is defined else none %}
+{# Einspielzeit oben im Block (competitions.einspielzeit_minuten) #}
+{% if item.einspielen is defined and item.einspielen %}
+{% set ep = item.einspielen.height_percent %}
+<div class="day-timeline-einspielen" style="flex-basis: calc({{ ep }}% + {{ ep * 0.12 - 6 }}px);" title="{{ item.einspielen.time }} Einspielen">
+    <strong>Einspielen</strong> <time>{{ item.einspielen.time }}</time>
+</div>
+{% endif %}
 {% if show_delay and item.verspaetung is defined and item.verspaetung is not none %}
 <span class="day-timeline-delay{% if item.verspaetung >= 5 %} is-late{% endif %}" title="Verspätung gegenüber dem geplanten Spielplan · Klicken: Zeitplan aufholen"
       data-aufholen-href="/zeitplan-aufholen?competition_id={{ item.competition_id }}" role="link" tabindex="0">
@@ -40,6 +47,7 @@
 {% endmacro %}
 
 {% if schedule.rows %}
+{% include "partials/einspielen_style.html" %}
 <p class="muted">{{ schedule.hint_text }}</p>
 
 {% if day_schedule_compact|default(false) %}

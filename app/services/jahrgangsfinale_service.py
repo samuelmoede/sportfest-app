@@ -11,6 +11,7 @@ from typing import Callable, List, Optional
 
 from app.services.competition_name_service import freier_competition_name
 from app.services.schedule_location_service import get_effective_competition_location
+from app.services.tiebreak_service import los_wert
 
 
 def parse_final_source_ids(value) -> List[int]:
@@ -101,10 +102,13 @@ def create_jahrgangsfinale(
 
 
 def _open_games(conn, competition_id: int) -> int:
+    """Offene Spiele eines Quell-Wettbewerbs - alle Phasen, nicht nur die
+    Gruppenphase: hat der Jahrgang selbst Halbfinale/Finale, steht sein
+    Sieger erst danach fest."""
     return conn.execute(
         """
         SELECT COUNT(*) AS n FROM slots
-        WHERE competition_id = ? AND slot_typ = 'Spiel' AND phase = 'Gruppenphase'
+        WHERE competition_id = ? AND slot_typ = 'Spiel'
           AND status != 'beendet'
         """,
         (competition_id,),
@@ -131,6 +135,14 @@ def _schulpokal_jahrgang_winner(conn, source, calculate_event_overall_ranking):
     for group in calculate_event_overall_ranking(source["event_id"]):
         if group["year_group"] == label and group["rows"]:
             winner = group["rows"][0]
+            # Teilen sich mehrere Klassen Platz 1 der Gesamtwertung, entscheidet
+            # das Los (fest je Klassen) - nichts wird von Hand gesetzt.
+            gleichauf = [row for row in group["rows"] if row.get("place") == winner.get("place")]
+            if len(gleichauf) > 1:
+                seed = f"Jahrgangsfinale|{source['event_id']}|{source['jahrgang']}|" + "|".join(
+                    sorted(str(row["team_id"]) for row in gleichauf)
+                )
+                winner = min(gleichauf, key=lambda row: los_wert(seed, row["team_id"]))
             if winner.get("total_points"):
                 return winner["team_id"], None
     return None, f"Für Jahrgang {source['jahrgang']} gibt es noch keine Ergebnisse."

@@ -20,7 +20,8 @@ Aufbau der Entwurfsdaten (alle Felder optional, siehe neue_daten):
   Gleichstandsregeln, Teilmannschaften, Art, Disziplinen)
 - orte: Ort -> {"aktiv", "felder": [court ids]}
 - zeitbloecke: [{"id", "ort", "start", "ende", "wettbewerbe", "ablauf",
-  "spielzeit", "wechselzeit"}]
+  "spielzeit", "wechselzeit", "einspielzeit"}] - einspielzeit: Minuten ab
+  Blockbeginn ohne Spiele (Einspielen), 0 = sofort
 - programmpunkte: [{"id", "titel", "art", "start", "ende", "jahrgaenge"}]
 - showspiele: [{"id", "wettbewerb_a", "wettbewerb_b", "start"}]
 - akzeptierte_hinweise: Kennungen bewusst bestaetigter Warnungen
@@ -739,6 +740,7 @@ def _daten_aus_veranstaltung(conn, event_id):
                 "wettbewerbe": [], "ablauf": "abwechselnd",
                 "spielzeit": competition["game_duration_minutes"] or DEFAULT_GAME_DURATION_MINUTES,
                 "wechselzeit": competition["changeover_duration_minutes"],
+                "einspielzeit": competition["einspielzeit_minuten"] or 0,
             })
             if key not in block["wettbewerbe"]:
                 block["wettbewerbe"].append(key)
@@ -1185,6 +1187,7 @@ def uebernehmen(conn, entwurf_id, erwartete_version, plane, statistik=None):
             block["spielzeit"], block["wechselzeit"], einstellungen["ort"],
             block["start"], block["ende"], eintrag["teilmannschaft"],
             format_tiebreak_order(einstellungen.get("tiebreak")),
+            block.get("einspielzeit") or 0,
         )
         if vorhanden and _wettbewerb_unveraendert(conn, vorhanden, werte, wb, eintrag, plan["slots"]):
             # Gleicher Plan wie in der Datenbank: nichts anfassen (Spiele
@@ -1205,7 +1208,7 @@ def uebernehmen(conn, entwurf_id, erwartete_version, plane, statistik=None):
                     points_first_place = ?, event_id = ?, competition_type = ?, tournament_mode = ?,
                     game_duration_minutes = ?, game_duration_seconds = NULL,
                     changeover_duration_minutes = ?, location = ?, start_time = ?, end_time = ?,
-                    teilmannschaft = ?, tiebreak_order = ?
+                    teilmannschaft = ?, tiebreak_order = ?, einspielzeit_minuten = ?
                 WHERE id = ?
                 """,
                 werte + (vorhanden,),
@@ -1221,8 +1224,8 @@ def uebernehmen(conn, entwurf_id, erwartete_version, plane, statistik=None):
                     name, sportart, jahrgang, status, points_win, points_draw, points_loss,
                     points_first_place, event_id, competition_type, tournament_mode,
                     game_duration_minutes, changeover_duration_minutes, location,
-                    start_time, end_time, teilmannschaft, tiebreak_order
-                ) VALUES (?, ?, ?, 'geplant', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    start_time, end_time, teilmannschaft, tiebreak_order, einspielzeit_minuten
+                ) VALUES (?, ?, ?, 'geplant', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 werte,
             ).lastrowid
@@ -1350,7 +1353,7 @@ def _wettbewerb_unveraendert(conn, competition_id, werte, wb, eintrag, slots):
     spalten = (
         "name", "sportart", "jahrgang", "points_win", "points_draw", "points_first_place", "event_id",
         "competition_type", "tournament_mode", "game_duration_minutes", "changeover_duration_minutes",
-        "location", "start_time", "end_time", "teilmannschaft", "tiebreak_order",
+        "location", "start_time", "end_time", "teilmannschaft", "tiebreak_order", "einspielzeit_minuten",
     )
     def norm(value):
         return "" if value is None else str(value)
@@ -1479,6 +1482,10 @@ def wende_vorschlag_an(daten, aktion, werte):
         block = _block(daten, werte.get("block"))
         block["wechselzeit"] = zahl(werte.get("wechselzeit"), block.get("wechselzeit"), 0, 120)
         return f"Wechselzeit im Zeitblock {block['ort']} auf {block['wechselzeit']} Min. gesetzt."
+    if aktion == "block_einspielzeit":
+        block = _block(daten, werte.get("block"))
+        block["einspielzeit"] = zahl(werte.get("einspielzeit"), block.get("einspielzeit"), 0, 180)
+        return f"Einspielzeit im Zeitblock {block['ort']} auf {block['einspielzeit']} Min. gesetzt."
     if aktion == "block_ende":
         block = _block(daten, werte.get("block"))
         block["ende"] = uhrzeit(werte.get("ende")) or block["ende"]

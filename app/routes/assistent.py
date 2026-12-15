@@ -510,6 +510,8 @@ def create_router() -> APIRouter:
                 block["ablauf"] = form.get(f"block_ablauf_{block_id}")
             block["spielzeit"] = es.zahl(form.get(f"block_spielzeit_{block_id}"), block.get("spielzeit") or 7, 1, 240)
             block["wechselzeit"] = es.zahl(form.get(f"block_wechselzeit_{block_id}"), block.get("wechselzeit") or 0, 0, 120)
+            block["einspielzeit"] = es.zahl(
+                form.get(f"block_einspielzeit_{block_id}"), block.get("einspielzeit") or 0, 0, 180)
             bloecke.append(block)
         if form.get("bloecke_gesendet"):
             # Ein Wettbewerb gehoert zu genau einem Zeitblock.
@@ -712,6 +714,7 @@ def create_router() -> APIRouter:
                 block["start"], block["ende"] = start, ende
                 block["spielzeit"] = es.zahl(form.get("spielzeit"), block.get("spielzeit"), 1, 240)
                 block["wechselzeit"] = es.zahl(form.get("wechselzeit"), block.get("wechselzeit"), 0, 120)
+                block["einspielzeit"] = es.zahl(form.get("einspielzeit"), block.get("einspielzeit") or 0, 0, 180)
                 if form.get("ablauf") in es.ABLAEUFE:
                     block["ablauf"] = form.get("ablauf")
             if wb_key:
