@@ -1,4 +1,5 @@
 from collections import defaultdict
+from functools import lru_cache
 from datetime import datetime
 from itertools import permutations
 import random
@@ -470,7 +471,32 @@ def _rounds_quality(rounds):
     return (len(rounds), consecutive)
 
 
+# Die Rundenbildung ist deterministisch, aber teuer (bis zu
+# _PACKING_ATTEMPTS Greedy-Durchlaeufe). Der Einrichtungsassistent rechnet
+# denselben Wettbewerb bei jedem Seitenaufruf und fuer jede Spielablauf-Option
+# mit identischen Eingaben neu (Samuel 2026-12-15: "Assistent langsam"),
+# daher je Prozess gepuffert. lru_cache ist threadsicher und begrenzt.
+@lru_cache(maxsize=2048)
+def _runden_gepuffert(pairings, team_names, court_ids):
+    return tuple(
+        tuple(tuple(eintrag) for eintrag in runde)
+        for runde in _berechne_runden_gepackt(list(pairings), list(team_names), list(court_ids))
+    )
+
+
 def _schedule_pairings_into_rounds(pairings, team_names, court_ids):
+    """Gepufferte Fassung von _berechne_runden_gepackt (gleiches Ergebnis).
+    Gibt immer neue Listen zurueck; die Eintraege sind Tupel."""
+    try:
+        rounds = _runden_gepuffert(
+            tuple(tuple(p) for p in pairings), tuple(team_names), tuple(court_ids)
+        )
+    except TypeError:  # nicht hashbare Eingaben: ungepuffert rechnen
+        return _berechne_runden_gepackt(list(pairings), team_names, court_ids)
+    return [list(runde) for runde in rounds]
+
+
+def _berechne_runden_gepackt(pairings, team_names, court_ids):
     """Wie _greedy_rounds, aber die Runden werden moeglichst voll gemacht.
 
     Die Greedy-Auswahl vermeidet Spiele direkt hintereinander und laesst dabei
