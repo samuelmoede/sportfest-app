@@ -101,17 +101,40 @@ def create_jahrgangsfinale(
 
 
 def _open_games(conn, competition_id: int) -> int:
+    """Offene Spiele eines Quell-Wettbewerbs - alle Phasen, nicht nur die
+    Gruppenphase: hat der Jahrgang selbst Halbfinale/Finale, steht sein
+    Sieger erst danach fest."""
     return conn.execute(
         """
         SELECT COUNT(*) AS n FROM slots
-        WHERE competition_id = ? AND slot_typ = 'Spiel' AND phase = 'Gruppenphase'
+        WHERE competition_id = ? AND slot_typ = 'Spiel'
           AND status != 'beendet'
         """,
         (competition_id,),
     ).fetchone()["n"]
 
 
-def _schulpokal_jahrgang_winner(conn, source, calculate_event_overall_ranking):
+def _ungeloester_gleichstand_oben(conn, competition_id: int, calculate_table) -> bool:
+    """True, wenn die Tabelle eines Wettbewerbs ohne K.-o.-Spiele oben einen
+    nicht aufloesbaren Gleichstand hat (z.B. Zyklus A schlaegt B, B schlaegt
+    C, C schlaegt A mit gleichen Ergebnissen). Die Tabelle ordnet dann
+    alphabetisch - fuers Finale soll das nicht still entscheiden."""
+    if calculate_table is None:
+        return False
+    ko_spiele = conn.execute(
+        """
+        SELECT COUNT(*) AS n FROM slots
+        WHERE competition_id = ? AND slot_typ = 'Spiel' AND phase != 'Gruppenphase'
+        """,
+        (competition_id,),
+    ).fetchone()["n"]
+    if ko_spiele:
+        return False
+    tabelle = calculate_table(competition_id)
+    return bool(tabelle) and "alphabetisch" in (tabelle[0].get("tie_note") or "")
+
+
+def _schulpokal_jahrgang_winner(conn, source, calculate_event_overall_ranking, calculate_table=None):
     """Beim Schulpokal gibt es einen Sieger je Jahrgang aus allen
     Wettbewerben dieses Jahrgangs (z.B. Volleyball + Tischtennis), siehe
     calculate_event_overall_ranking. Liefert (team_id, meldung)."""
@@ -127,10 +150,26 @@ def _schulpokal_jahrgang_winner(conn, source, calculate_event_overall_ranking):
         open_games = _open_games(conn, competition["id"])
         if open_games:
             return None, f'In "{competition["name"]}" sind noch {open_games} Spiele offen.'
+        if _ungeloester_gleichstand_oben(conn, competition["id"], calculate_table):
+            return None, (
+                f'In "{competition["name"]}" ist der Gleichstand an der Tabellenspitze nicht '
+                "auflösbar (Reihenfolge nur alphabetisch). Bitte den Finalisten im "
+                "Spielplan von Hand eintragen."
+            )
     label = f"Gesamtwertung Jahrgang {source['jahrgang']}"
     for group in calculate_event_overall_ranking(source["event_id"]):
         if group["year_group"] == label and group["rows"]:
             winner = group["rows"][0]
+            gleichauf = [
+                row["team"] for row in group["rows"]
+                if row.get("place") == 1 and winner.get("place") == 1
+            ]
+            if len(gleichauf) > 1:
+                return None, (
+                    f"Jahrgang {source['jahrgang']}: {', '.join(gleichauf)} liegen in der "
+                    "Gesamtwertung gleichauf auf Platz 1. Bitte den Finalisten im "
+                    "Spielplan von Hand eintragen."
+                )
             if winner.get("total_points"):
                 return winner["team_id"], None
     return None, f"Für Jahrgang {source['jahrgang']} gibt es noch keine Ergebnisse."
@@ -182,7 +221,7 @@ def fill_jahrgangsfinale(
             return ["Einer der Wettbewerbe wurde nicht gefunden."]
         if use_jahrgang_winner:
             team_id, message = _schulpokal_jahrgang_winner(
-                conn, source, calculate_event_overall_ranking
+                conn, source, calculate_event_overall_ranking, calculate_table
             )
             if message:
                 return [message]
