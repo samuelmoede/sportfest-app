@@ -13,6 +13,7 @@ from app.services.schedule_generator_service import (
     group_phase_finished,
     has_platzierungsrunde_slots,
     has_semifinal_slots,
+    platzierungs_endspiele,
     semifinals_finished,
 )
 from app.services.tournament_modes import DEFAULT_TURNIER_MODE
@@ -100,7 +101,13 @@ def get_next_phase_action(competition):
 
     if has_platzierungsrunde_slots(competition_id):
         if platzierungsrunde_finished(competition_id):
-            if _phase_started(competition_id, FINAL_PHASES) or not _has_final_slots(competition_id):
+            # Auch die Spiele um Platz 4, 7 ... zaehlen: ein erneutes Besetzen
+            # wuerde ein dort schon laufendes Spiel zuruecksetzen.
+            endspiel_begonnen = any(
+                slot["status"] != "geplant" for slot in platzierungs_endspiele(competition_id)
+            )
+            if endspiel_begonnen or _phase_started(competition_id, FINAL_PHASES) \
+                    or not _has_final_slots(competition_id):
                 return None
             return {
                 "label": "Finale besetzen",

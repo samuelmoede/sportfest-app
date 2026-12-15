@@ -35,7 +35,7 @@ from app.services.icon_service import icon_svg
 from app.services.web_app_service import manifest_json, manifest_version
 from app.services.competition_name_service import competition_name_vergeben
 from markupsafe import Markup
-from app.services.tiebreak_service import competition_tiebreak_order, resolve_with_order
+from app.services.tiebreak_service import competition_tiebreak_order, los_schluessel, resolve_with_order
 from app.services import gesamtwertung_service
 from app.services.regeln_service import regeln_hinweise
 from app.routes.zeitplan import create_router as create_zeitplan_router
@@ -84,7 +84,7 @@ from app.services.schedule_generator_service import (
     platzierungs_endspiele,
     platzierungsgruppe_start,
     get_already_played_ko_targets,
-    get_next_phase_names,
+    next_phase_condition,
     get_winner_loser,
     group_phase_finished,
     has_platzierungsrunde_slots,
@@ -1257,8 +1257,8 @@ TIE_BREAK_LABELS = {
     "mini_pkt": "Platzierung durch Punkte im direkten Vergleich der punktgleichen Teams entschieden",
     "mini_diff": "Platzierung durch Tordifferenz im direkten Vergleich der punktgleichen Teams entschieden",
     "mini_tore": "Platzierung durch Tore im direkten Vergleich der punktgleichen Teams entschieden",
-    "unentschieden": "Punktgleichstand ohne eindeutige Entscheidung – Reihenfolge alphabetisch",
-    "zyklus": "Zyklischer Gleichstand (z.B. A schlägt B, B schlägt C, C schlägt A) – keine eindeutige Auflösung möglich, Reihenfolge alphabetisch",
+    "unentschieden": "Punktgleichstand ohne eindeutige Entscheidung – per Los entschieden",
+    "zyklus": "Zyklischer Gleichstand (z.B. A schlägt B, B schlägt C, C schlägt A) – keine eindeutige Auflösung möglich, per Los entschieden",
 }
 
 
@@ -1298,9 +1298,9 @@ def _resolve_points_tied_group(rows_group, slots, competition):
     dabei noch nicht getrennt (z.B. weil zwei Teams nie gegeneinander gespielt haben) -
     per Gesamttabelle-Tordifferenz und -Toren. Bleiben Teams auch danach gleichauf
     (z.B. ein echter Zyklus A schlaegt B, B schlaegt C, C schlaegt A), werden sie
-    explizit als unaufloesbar markiert statt eine der Reihenfolgen als vermeintlich
-    "entschieden" auszugeben. Setzt row['tie_note'] direkt und gibt die neu
-    sortierten Zeilen zurueck."""
+    als unaufloesbar markiert und ihre Reihenfolge per Los bestimmt
+    (tiebreak_service.los_schluessel - fest, nicht alphabetisch). Setzt
+    row['tie_note'] direkt und gibt die neu sortierten Zeilen zurueck."""
     if len(rows_group) < 2:
         for row in rows_group:
             row["tie_note"] = None
@@ -1314,7 +1314,7 @@ def _resolve_points_tied_group(rows_group, slots, competition):
         row = rows_by_team[team]
         return (
             -mini[team]["pkt"], -mini[team]["diff"], -mini[team]["plus"],
-            -row["diff"], -row["plus"], team.lower(),
+            -row["diff"], -row["plus"], los_schluessel(competition, team_names, team),
         )
 
     ordered = sorted(team_names, key=sort_key)
@@ -3190,6 +3190,49 @@ def unstart_slot(slot_id: int, request: Request):
     return RedirectResponse(referer, status_code=303)
 
 
+def _folgephase_besetzung_zuruecksetzen(conn, request, competition_id, phase):
+    """Leert die Besetzung bereits ausgeloster, aber noch nicht gestarteter
+    Folgespiele (Halbfinale, Platzierungsrunde, Finale ...), wenn sich ein
+    Ergebnis der Vorphase nachtraeglich aendert (Korrektur, Rueckgaengig,
+    Ergebnis loeschen, Spiel wieder oeffnen). Sonst stuenden dort unbemerkt
+    die alten, jetzt evtl. falschen Teams; die Besetzen-Aktion wird danach
+    wieder angeboten (get_next_phase_action)."""
+    condition = next_phase_condition(phase)
+    if condition is None:
+        return
+    clause, params = condition
+    stale_ids = [
+        row["id"] for row in conn.execute(f"""
+            SELECT id FROM slots
+            WHERE competition_id = ? AND slot_typ = 'Spiel'
+              AND {clause}
+              AND status = 'geplant'
+              AND (team_a_id IS NOT NULL OR team_b_id IS NOT NULL)
+        """, (competition_id, *params)).fetchall()
+    ]
+    if not stale_ids:
+        return
+    id_placeholders = ", ".join("?" for _ in stale_ids)
+    conn.execute(f"""
+        UPDATE slots
+        SET team_a_id = NULL, team_b_id = NULL,
+            score_a = NULL, score_b = NULL,
+            status = 'geplant', started_at = NULL, finished_at = NULL
+        WHERE id IN ({id_placeholders})
+    """, stale_ids)
+    for stale_id in stale_ids:
+        record_change(
+            conn,
+            request=request,
+            action="Auslosung zurückgesetzt (Korrektur einer vorherigen Phase)",
+            entity_type="slot_result",
+            entity_id=stale_id,
+            competition_id=competition_id,
+            old_value=None,
+            new_value=None,
+        )
+
+
 @app.post("/slot/{slot_id}/save")
 def save_slot(
     slot_id: int,
@@ -3287,37 +3330,9 @@ def save_slot(
                 # is_next_phase_started() hat oben nur "laeuft"/"beendet" gesperrt -
                 # eine lediglich ausgeloste (noch 'geplant') Folgephase wuerde sonst
                 # unbemerkt mit den alten, jetzt falschen Teams stehen bleiben.
-                next_phases = get_next_phase_names(slot["phase"])
-                if next_phases:
-                    placeholders = ", ".join("?" for _ in next_phases)
-                    stale_slots = conn.execute(f"""
-                        SELECT id FROM slots
-                        WHERE competition_id = ? AND slot_typ = 'Spiel'
-                          AND phase IN ({placeholders})
-                          AND status = 'geplant'
-                          AND (team_a_id IS NOT NULL OR team_b_id IS NOT NULL)
-                    """, (slot["competition_id"], *next_phases)).fetchall()
-                    if stale_slots:
-                        stale_ids = [row["id"] for row in stale_slots]
-                        id_placeholders = ", ".join("?" for _ in stale_ids)
-                        conn.execute(f"""
-                            UPDATE slots
-                            SET team_a_id = NULL, team_b_id = NULL,
-                                score_a = NULL, score_b = NULL,
-                                status = 'geplant', started_at = NULL, finished_at = NULL
-                            WHERE id IN ({id_placeholders})
-                        """, stale_ids)
-                        for stale_id in stale_ids:
-                            record_change(
-                                conn,
-                                request=request,
-                                action="Auslosung zurückgesetzt (Korrektur einer vorherigen Phase)",
-                                entity_type="slot_result",
-                                entity_id=stale_id,
-                                competition_id=slot["competition_id"],
-                                old_value=None,
-                                new_value=None,
-                            )
+                _folgephase_besetzung_zuruecksetzen(
+                    conn, request, slot["competition_id"], slot["phase"]
+                )
 
             conn.commit()
 
@@ -3549,7 +3564,7 @@ def reactivate_slot(slot_id: int, request: Request, results_return_to: str = For
     correction_blocked = False
     with get_conn() as conn:
         slot = conn.execute(
-            "SELECT competition_id, phase FROM slots WHERE id = ?",
+            "SELECT competition_id, phase, status FROM slots WHERE id = ?",
             (slot_id,)
         ).fetchone()
         if slot is not None and is_next_phase_started(slot["competition_id"], slot["phase"]):
@@ -3559,6 +3574,12 @@ def reactivate_slot(slot_id: int, request: Request, results_return_to: str = For
                 "UPDATE slots SET status = 'läuft', started_at = ?, finished_at = NULL WHERE id = ?",
                 (app_now_db_timestamp(), slot_id),
             )
+            if slot is not None and slot["status"] == "beendet":
+                # Wieder geoeffnet: die Vorphase ist nicht mehr fertig, eine
+                # schon ausgeloste Folgephase passt evtl. nicht mehr.
+                _folgephase_besetzung_zuruecksetzen(
+                    conn, request, slot["competition_id"], slot["phase"]
+                )
             signal_einstellungen_service.merke_starter(conn, [slot_id], benutzer_id(request))
             conn.commit()
 
@@ -3581,7 +3602,7 @@ def clear_slot_result(
     with get_conn() as conn:
         slot = conn.execute(
             """
-            SELECT competition_id, score_a, score_b, phase
+            SELECT competition_id, score_a, score_b, phase, status
             FROM slots
             WHERE id = ?
             """,
@@ -3611,6 +3632,10 @@ def clear_slot_result(
                     competition_id=slot["competition_id"],
                     old_value=format_score(slot["score_a"], slot["score_b"]),
                     new_value="–",
+                )
+            if slot is not None and slot["status"] == "beendet":
+                _folgephase_besetzung_zuruecksetzen(
+                    conn, request, slot["competition_id"], slot["phase"]
                 )
             conn.commit()
 
@@ -3676,6 +3701,9 @@ def undo_slot_correction(
                     competition_id=slot["competition_id"],
                     old_value=format_score(slot["score_a"], slot["score_b"]),
                     new_value=format_score(old_a, old_b),
+                )
+                _folgephase_besetzung_zuruecksetzen(
+                    conn, request, slot["competition_id"], slot["phase"]
                 )
                 conn.commit()
 

@@ -5,6 +5,7 @@ import random
 from typing import List
 
 from app.database import get_conn
+from app.services.tiebreak_service import los_wert
 from app.services.schedule_location_service import (
     filter_court_ids_for_competition,
     schedule_planning_available,
@@ -289,7 +290,7 @@ def halbfinal_paarungen(tabellen):
     Drei Gruppen (9 Teams): die drei Gruppensieger und der beste Gruppenzweite
     ziehen ein. Gruppensieger und -zweite werden gruppenuebergreifend nach
     Punkten, Differenz und erzielten Punkten/Toren verglichen (bei voelligem
-    Gleichstand entscheidet die Gruppenreihenfolge A, B, C). HF1 = bester
+    Gleichstand entscheidet das Los). HF1 = bester
     Gruppensieger gegen besten Zweiten; kommt der Zweite aus derselben Gruppe,
     spielt stattdessen der zweitbeste Gruppensieger gegen ihn (kein Wieder-
     sehen aus der Gruppe). HF2 = die beiden uebrigen Gruppensieger.
@@ -313,8 +314,15 @@ def halbfinal_paarungen(tabellen):
 
     def rangfolge(platz):
         eintraege = [(g, tabellen[g][platz]) for g in namen]
-        # stabil: bei Gleichstand bleibt die Gruppenreihenfolge
-        return sorted(eintraege, key=lambda e: _vergleichswert(e[1]), reverse=True)
+        # Bei voelligem Gleichstand entscheidet das Los (fest je Teams).
+        seed = "HF|" + "|".join(sorted(str(e[1]["team_id"]) for e in eintraege))
+        return sorted(
+            eintraege,
+            key=lambda e: (
+                tuple(-wert for wert in _vergleichswert(e[1])),
+                los_wert(seed, e[1]["team_id"]),
+            ),
+        )
 
     sieger = rangfolge(0)[:3]
     zweiter_gruppe, zweiter = rangfolge(1)[0]
@@ -1140,16 +1148,50 @@ KO_DECISIVE_PHASES = (
 )
 
 
+_ENDSPIEL_PHASEN = ("Finale", "Spiel um Platz 3", "Kleines Finale", "Platzierung")
+
+# Reine KO-Runde (app/services/tournament_modes/ko_runde.py): welche Runde
+# auf welche folgt.
+_KO_RUNDE_FOLGT = {
+    "Sechzehntelfinale": "Achtelfinale",
+    "Achtelfinale": "Viertelfinale",
+    "Viertelfinale": "Halbfinale",
+}
+
+
 def get_next_phase_names(phase: str):
     """Welche Phase(n) auf `phase` aufbauen (deren Besetzung von `phase`
-    abhängt). Leer, wenn `phase` eine Endphase ist (Finale/Platz 3)."""
+    abhängt). Leer, wenn `phase` eine Endphase ist (Finale/Platz 3).
+
+    Auf die Gruppenphase folgt je nach Turniermodus das Halbfinale, die
+    Platzierungsrunde oder - ohne Halbfinale (Punkterunde, eine Gruppe) -
+    direkt Finale/Spiel um Platz 3 aus der Tabelle. Nach der
+    Platzierungsrunde kommen Finale und Spiele um Platz 4, 7 ... (siehe
+    next_phase_condition, die diese Namen per LIKE mit abdeckt)."""
     if phase == "Gruppenphase":
-        return ("Halbfinale", PLATZIERUNGSRUNDE)
+        return ("Halbfinale", PLATZIERUNGSRUNDE) + _ENDSPIEL_PHASEN
     if phase == "Halbfinale":
-        return ("Finale", "Spiel um Platz 3", "Kleines Finale", "Platzierung")
+        return _ENDSPIEL_PHASEN
     if phase == PLATZIERUNGSRUNDE:
         return ("Finale",)
+    if phase in _KO_RUNDE_FOLGT:
+        return (_KO_RUNDE_FOLGT[phase],)
     return ()
+
+
+def next_phase_condition(phase: str):
+    """SQL-Bedingung (Text, Parameter) fuer die Spiele, die auf `phase`
+    aufbauen, oder None. Ergaenzt get_next_phase_names um die Spiele um
+    Platz 4, 7 ... nach einer Platzierungsrunde, deren Namen von der
+    Teamzahl abhaengen."""
+    next_phases = get_next_phase_names(phase)
+    if not next_phases:
+        return None
+    placeholders = ", ".join("?" for _ in next_phases)
+    clause = f"phase IN ({placeholders})"
+    if phase in ("Gruppenphase", PLATZIERUNGSRUNDE):
+        clause = f"({clause} OR phase LIKE 'Spiel um Platz %')"
+    return clause, tuple(next_phases)
 
 
 def is_next_phase_started(competition_id: int, phase: str) -> bool:
@@ -1158,18 +1200,18 @@ def is_next_phase_started(competition_id: int, phase: str) -> bool:
     gespielten Gruppen-/Halbfinalspiels zu sperren, sobald die nächste Runde
     schon begonnen hat - ein Nachholen der bereits gespielten Folgespiele ist
     aus Zeitgründen am Turniertag nicht vorgesehen."""
-    next_phases = get_next_phase_names(phase)
-    if not next_phases:
+    condition = next_phase_condition(phase)
+    if condition is None:
         return False
+    clause, params = condition
 
-    placeholders = ", ".join("?" for _ in next_phases)
     with get_conn() as conn:
         row = conn.execute(f"""
             SELECT COUNT(*) AS n FROM slots
             WHERE competition_id = ? AND slot_typ = 'Spiel'
-              AND phase IN ({placeholders})
+              AND {clause}
               AND status IN ('läuft', 'beendet')
-        """, (competition_id, *next_phases)).fetchone()
+        """, (competition_id, *params)).fetchone()
 
     return row["n"] > 0
 
