@@ -1,0 +1,37 @@
+{# Einspielzeit oben im Tagesplan-Block: hell gestreift in der Sportfarbe.
+   Inline statt in css/dashboard.css, weil Teil-CSS ohne ?v alt aus dem
+   Cache kommen kann (wie spielplan.html). #}
+<style>
+.day-timeline-einspielen {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 0 4px;
+    min-height: 0;
+    margin: -6px -8px 4px -8px;
+    padding: 3px 8px;
+    overflow: hidden;
+    border-bottom: 1px dashed color-mix(in srgb, var(--block-color) 45%, transparent);
+    background: repeating-linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--block-color) 14%, transparent) 0 6px,
+        transparent 6px 12px
+    );
+    font-size: 0.66rem;
+    line-height: 1.2;
+}
+.day-timeline-block .day-timeline-einspielen strong {
+    color: color-mix(in srgb, var(--block-color) 75%, var(--text));
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    hyphens: none;
+}
+.day-timeline-block .day-timeline-einspielen time {
+    margin-top: 0;
+    hyphens: none;
+    font-size: 0.66rem;
+}
+</style>

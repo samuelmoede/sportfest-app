@@ -58,6 +58,7 @@
     <h3>Tagesablauf</h3>
     {% set timeline = plan.timeline %}
     {% if timeline %}
+    {% include "partials/einspielen_style.html" %}
     <div class="day-timeline-wrapper">
         <div class="day-timeline">
             <div class="day-timeline-header">
@@ -82,6 +83,12 @@
                         <button type="button" class="day-timeline-block wiz-timeline-block sport-{{ item.farbe|default(0) }}" data-goto="{{ item.wb_index }}"
                                 style="top: {{ item.top_percent }}%; height: {{ item.height_percent }}%; left: {{ item.lane_left_percent }}%; width: {{ item.lane_width_percent }}%;"
                                 aria-label="Spielplan {{ item.name }} anzeigen">
+{% if item.einspielen is defined and item.einspielen %}
+{% set ep = item.einspielen.height_percent %}
+<div class="day-timeline-einspielen" style="flex-basis: calc({{ ep }}% + {{ ep * 0.12 - 6 }}px);" title="{{ item.einspielen.time }} Einspielen">
+    <strong>Einspielen</strong> <time>{{ item.einspielen.time }}</time>
+</div>
+{% endif %}
                             <strong>{{ item.name }}</strong>
                             {% if item.location %}<span>{{ item.location }}</span>{% endif %}
                             <time>{{ item.display_time }}</time>
@@ -173,6 +180,7 @@
                         <label>Ende<input type="time" name="ende" value="{{ e.block.ende }}" required></label>
                         <label>Spielzeit (Min.)<input type="number" min="1" name="spielzeit" value="{{ e.block.spielzeit }}"></label>
                         <label>Wechselzeit (Min.)<input type="number" min="0" name="wechselzeit" value="{{ e.block.wechselzeit }}"></label>
+                        <label title="Zeit vor dem ersten Spiel, z. B. zum Einspielen. Erscheint im Tagesplan.">Einspielzeit (Min.)<input type="number" min="0" name="einspielzeit" value="{{ e.block.einspielzeit|default(0) }}"></label>
                         <label>Reihenfolge<select name="ablauf">{% for key, label in ablaeufe.items() %}<option value="{{ key }}" {% if key == e.block.ablauf %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
                         {% if wb.einstellungen.art != "Sechskampf" %}
                         <label>Turniermodus
