@@ -31,8 +31,10 @@ from app.services.schedule_generator_service import (
 )
 from app.services.schedule_grid_service import (
     build_editor_time_grid,
+    build_location_print_page_gemeinsam,
     build_location_print_pages,
     get_location_schedule_sections,
+    normalize_aushang_ansicht,
     get_slots_grouped_by_court,
 )
 from app.services.schedule_location_service import (
@@ -569,6 +571,7 @@ def create_router(
         ort: str = "",
         event_id: str = "",
         jahrgang: str = "",
+        ansicht: str = "",
     ):
         printable_locations = [
             location for location in COMPETITION_LOCATIONS
@@ -587,9 +590,12 @@ def create_router(
         section = next(
             (s for s in location_sections if s["location"] == selected_location), None
         )
-        courts, pages = build_location_print_pages(
-            section["court_groups"] if section else []
-        )
+        selected_ansicht = normalize_aushang_ansicht(ansicht)
+        court_groups = section["court_groups"] if section else []
+        if selected_ansicht == "gemeinsam":
+            courts, pages = build_location_print_page_gemeinsam(court_groups)
+        else:
+            courts, pages = build_location_print_pages(court_groups)
 
         return templates.TemplateResponse(
             request=request,
@@ -598,6 +604,7 @@ def create_router(
                 "printable_locations": printable_locations,
                 "selected_location": selected_location,
                 "selected_jahrgang": selected_jahrgang,
+                "selected_ansicht": selected_ansicht,
                 "event_options": event_options,
                 "selected_event_id": selected_event_id,
                 "courts": courts,

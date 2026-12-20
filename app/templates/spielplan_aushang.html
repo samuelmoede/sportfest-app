@@ -8,7 +8,7 @@
         <div>
             <p class="eyebrow">Aushang</p>
             <h1>Spielplan zum Ausdrucken</h1>
-            <p>Ein Ort pro Seite, passend für A4 - zum Aushängen direkt am jeweiligen Ort.</p>
+            <p>Ein Ort pro Seite, passend für A4 - zum Aushängen direkt am jeweiligen Ort. Wahlweise je Jahrgang eine eigene Seite oder alle Jahrgänge in einem gemeinsamen Plan.</p>
         </div>
     </header>
 
@@ -23,6 +23,10 @@
             <option value="{{ location }}" {% if selected_location == location %}selected{% endif %}>{{ location }}</option>
             {% endfor %}
         </select>
+        <select name="ansicht" aria-label="Aufteilung">
+            <option value="getrennt" {% if selected_ansicht != "gemeinsam" %}selected{% endif %}>Je Jahrgang eine Seite</option>
+            <option value="gemeinsam" {% if selected_ansicht == "gemeinsam" %}selected{% endif %}>Alle Jahrgänge gemeinsam</option>
+        </select>
 
         <button class="primary" type="submit">Anzeigen</button>
         <button class="secondary" type="button" onclick="window.print()">Drucken / Als PDF speichern</button>
@@ -34,7 +38,14 @@
 <section class="aushang-page{% if not loop.first %} aushang-page-break{% endif %}">
     <header class="aushang-page-head">
         <h2>{{ selected_location }}</h2>
+        {% if page.gemeinsam %}
+        {% set sportarten = [] %}
+        {% for comp in page.competitions %}{% set sport = comp.competition_name.split(' Jahrgang')[0].strip() %}{% if sport not in sportarten %}{% set _ = sportarten.append(sport) %}{% endif %}{% endfor %}
+        {% set mehrere_sportarten = sportarten|length > 1 %}
+        <p class="aushang-competition">{{ sportarten|join(" / ") }} &middot; {% if page.jahrgaenge|length > 1 %}Jahrgänge {{ page.jahrgaenge|join(", ") }}{% else %}Jahrgang {{ page.jahrgaenge|join(", ") }}{% endif %}</p>
+        {% else %}
         <p class="aushang-competition">{{ page.competition_name.split(' Jahrgang')[0].strip() }} &middot; Jahrgang {{ page.jahrgang }}</p>
+        {% endif %}
         <p>
             {% if selected_event_id and event_options %}
                 {% for event in event_options %}{% if event.id == selected_event_id %}{{ event.name }}{% if event.event_date %} &middot; {{ event.event_date }}{% endif %}{% endif %}{% endfor %}
@@ -62,8 +73,9 @@
                     {% if cell %}
                     {% for slot in cell %}
                     <div class="aushang-entry">
-                        {% if slot.gruppe or slot.phase in ("Halbfinale", "Finale", "Spiel um Platz 3", "Kleines Finale", "Platzierung") %}
+                        {% if page.gemeinsam or slot.gruppe or slot.phase in ("Halbfinale", "Finale", "Spiel um Platz 3", "Kleines Finale", "Platzierung") %}
                         <div class="aushang-comp">
+                            {%- if page.gemeinsam %}{% if mehrere_sportarten %}{{ slot.competition_name.split(' Jahrgang')[0].strip() }} {% endif %}Jg. {{ slot.jahrgang }}{% if slot.gruppe or slot.phase in ("Halbfinale", "Finale", "Spiel um Platz 3", "Kleines Finale", "Platzierung") %} &middot; {% endif %}{% endif %}
                             {%- if slot.gruppe %}Gr. {{ slot.gruppe }}
                             {%- elif slot.phase == "Halbfinale" %}HF
                             {%- elif slot.phase == "Finale" %}Finale
