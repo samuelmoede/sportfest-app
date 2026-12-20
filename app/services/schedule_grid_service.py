@@ -614,16 +614,40 @@ def build_location_print_page_gemeinsam(court_groups):
         seen.add(slot["competition_id"])
         competitions.append({
             "competition_id": slot["competition_id"],
-            "competition_name": slot["competition_name"],
+            "competition_name": slot["competition_name"] or "",
             "jahrgang": slot["jahrgang"],
+            "label": _aushang_jahrgang_label(slot),
         })
+
+    # Jahrgangsfinale (z. B. 7 gegen 8) speichert jahrgang = 'mixed': nur
+    # echte Jahrgangszahlen kommen in den Kopf, sonst scheitert das Sortieren
+    # an int/str gemischt.
+    jahrgaenge = sorted({
+        int(c["jahrgang"]) for c in competitions
+        if str(c["jahrgang"]).strip().isdigit()
+    })
 
     return courts, [{
         "gemeinsam": True,
         "competitions": competitions,
-        "jahrgaenge": sorted({c["jahrgang"] for c in competitions if c["jahrgang"] is not None}),
+        "jahrgaenge": jahrgaenge,
+        "labels": {c["competition_id"]: c["label"] for c in competitions},
         "rows": rows,
     }]
+
+
+def _aushang_jahrgang_label(slot):
+    """Kurzer Vermerk je Begegnung im gemeinsamen Aushang: 'Jg. 7' bei
+    normalen Wettbewerben, sonst (Jahrgangsfinale, jahrgang 'mixed') der
+    Namensteil hinter der Sportart, z. B. 'Jahrgangsfinale 7/8'."""
+    jahrgang = str(slot.get("jahrgang") if slot.get("jahrgang") is not None else "").strip()
+    if jahrgang.isdigit():
+        return f"Jg. {int(jahrgang)}"
+    name = (slot.get("competition_name") or "").strip()
+    sportart = (slot.get("sportart") or "").strip()
+    if sportart and name.startswith(sportart):
+        name = name[len(sportart):].strip()
+    return name or "Alle Jahrgänge"
 
 
 def get_location_schedule_sections(
