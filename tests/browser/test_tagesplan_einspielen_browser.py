@@ -24,7 +24,7 @@ def einspielen_event(live_server_url):
     with database.get_conn() as conn:
         event_id = conn.execute(
             "INSERT INTO events (name, event_date, status) VALUES ('Einspielen lesbar', ?, 'geplant')",
-            (datetime.date.today().isoformat(),),
+            ((datetime.date.today() + datetime.timedelta(days=30)).isoformat(),),
         ).lastrowid
         for jahrgang in (9, 10):
             for name, sportart, ort, einspielen in (
@@ -48,7 +48,9 @@ def einspielen_event(live_server_url):
 @pytest.mark.parametrize("breite", [1280, 1600])
 def test_einspielen_uhrzeit_nicht_abgeschnitten(live_server_url, einspielen_event, page, breite):
     page.set_viewport_size({"width": breite, "height": 1000})
-    page.goto(f"{live_server_url}/")
+    # Datum in der Zukunft + ?event_id=, damit das Dashboard anderer
+    # Browsertests (gleiche Test-DB) unberuehrt bleibt.
+    page.goto(f"{live_server_url}/?event_id={einspielen_event}")
     baender = page.locator(".dashboard-schedule .day-timeline-einspielen")
     assert baender.count() >= 4
     for i in range(baender.count()):
