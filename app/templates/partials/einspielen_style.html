@@ -8,7 +8,10 @@
     flex-wrap: wrap;
     align-content: flex-start;
     gap: 0 4px;
-    min-height: 0;
+    /* Mindestens zwei Zeilen ("Einspielen" + Uhrzeit), sonst wird die
+       Uhrzeit in schmalen Spuren (Tischtennis neben Volleyball) bei
+       kurzer Einspielzeit abgeschnitten. */
+    min-height: calc(2.5em + 6px);
     margin: -6px -8px 4px -8px;
     padding: 3px 8px;
     overflow: hidden;
@@ -18,8 +21,16 @@
         color-mix(in srgb, var(--block-color) 14%, transparent) 0 6px,
         transparent 6px 12px
     );
-    font-size: 0.66rem;
-    line-height: 1.2;
+    font-size: 0.7rem;
+    line-height: 1.25;
+}
+/* Schrift auf ruhigem Grund statt direkt auf den Streifen */
+.day-timeline-block .day-timeline-einspielen strong,
+.day-timeline-block .day-timeline-einspielen time {
+    padding: 0 3px;
+    margin-left: -3px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--surface, #fff) 85%, transparent);
 }
 .day-timeline-block .day-timeline-einspielen strong {
     color: color-mix(in srgb, var(--block-color) 75%, var(--text));
@@ -32,6 +43,9 @@
 .day-timeline-block .day-timeline-einspielen time {
     margin-top: 0;
     hyphens: none;
-    font-size: 0.66rem;
+    white-space: nowrap;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--text);
 }
 </style>
