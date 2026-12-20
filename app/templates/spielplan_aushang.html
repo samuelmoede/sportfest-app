@@ -35,11 +35,11 @@
 
 {% if pages %}
 {% for page in pages %}
-<section class="aushang-page{% if not loop.first %} aushang-page-break{% endif %}">
+<section class="aushang-page{% if page.gemeinsam %} aushang-gross{% endif %}{% if not loop.first %} aushang-page-break{% endif %}">
     <header class="aushang-page-head">
         <h2>{{ selected_location }}</h2>
         {% if page.gemeinsam %}
-        <p class="aushang-competition">{{ page.sportart }} &middot; {% if page.jahrgaenge|length > 1 %}Jahrgänge {{ page.jahrgaenge|join(", ") }}{% elif page.jahrgaenge %}Jahrgang {{ page.jahrgaenge|join(", ") }}{% else %}Alle Jahrgänge{% endif %}</p>
+        <p class="aushang-competition">{{ page.sportart }} &middot; {% if page.jahrgaenge|length > 1 %}Jahrgänge {{ page.jahrgaenge|join(", ") }}{% elif page.jahrgaenge %}Jahrgang {{ page.jahrgaenge|join(", ") }}{% else %}Alle Jahrgänge{% endif %}{% if page.teile and page.teile > 1 %} <span class="aushang-teil">&middot; Seite {{ page.teil }} von {{ page.teile }}</span>{% endif %}</p>
         {% else %}
         <p class="aushang-competition">{{ page.competition_name.split(' Jahrgang')[0].strip() }} &middot; Jahrgang {{ page.jahrgang }}</p>
         {% endif %}
