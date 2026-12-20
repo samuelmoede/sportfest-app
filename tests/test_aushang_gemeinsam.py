@@ -82,6 +82,17 @@ class AushangAnsichtTests(unittest.TestCase):
             [["7a"], []],
         )
 
+    def test_gemeinsam_mixed_jahrgang_does_not_break_sorting(self):
+        groups = _court_groups()
+        final = _slot(3, "mixed", "11:00", None, None)
+        final["competition_name"] = "Zweifelderball Jahrgangsfinale 7/8"
+        final["sportart"] = "Zweifelderball"
+        groups[0]["slots"].append(final)
+        _, pages = build_location_print_page_gemeinsam(groups)
+        self.assertEqual(pages[0]["jahrgaenge"], [7, 8])
+        self.assertEqual(pages[0]["labels"][1], "Jg. 7")
+        self.assertEqual(pages[0]["labels"][3], "Jahrgangsfinale 7/8")
+
     def test_gemeinsam_without_slots_has_no_page(self):
         courts, pages = build_location_print_page_gemeinsam([])
         self.assertEqual(courts, [])
@@ -144,6 +155,32 @@ class AushangGemeinsamRouteTests(unittest.TestCase):
         self.assertIn("Jg. 7", html)
         self.assertIn("Jg. 8", html)
         self.assertLess(html.index("7a"), html.index("8a"))
+
+    def test_gemeinsam_with_jahrgangsfinale_mixed(self):
+        # Jahrgangsfinale 7/8 speichert jahrgang = 'mixed'; das gemischte
+        # int/str-Sortieren fuehrte in Produktion zu einem 500er.
+        with get_conn() as conn:
+            event_id = conn.execute("SELECT id FROM events").fetchone()["id"]
+            court_id = conn.execute("SELECT id FROM courts").fetchone()["id"]
+            conn.execute("""
+                INSERT INTO competitions (name, sportart, jahrgang, status, competition_type, event_id)
+                VALUES ('Zweifelderball Jahrgangsfinale 7/8', 'Zweifelderball', 'mixed', 'geplant', 'Turnier', ?)
+            """, (event_id,))
+            comp_id = conn.execute(
+                "SELECT id FROM competitions WHERE jahrgang = 'mixed'"
+            ).fetchone()["id"]
+            conn.execute("""
+                INSERT INTO slots (competition_id, court_id, startzeit, slot_typ, phase, status)
+                VALUES (?, ?, '11:00', 'Spiel', 'Finale', 'geplant')
+            """, (comp_id, court_id))
+            conn.commit()
+
+        html = self._get("/spielplan/aushang?ort=Turnhalle&ansicht=gemeinsam")
+        self.assertIn("Jahrgänge 7, 8", html)
+        self.assertIn("Jahrgangsfinale 7/8", html)
+        self.assertNotIn("Jg. mixed", html)
+        # Getrennte Ansicht bleibt ebenfalls heil.
+        self._get("/spielplan/aushang?ort=Turnhalle")
 
 
 if __name__ == "__main__":
