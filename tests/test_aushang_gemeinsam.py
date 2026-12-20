@@ -16,6 +16,8 @@ from app.services.schedule_grid_service import (
     build_location_print_page_gemeinsam,
     build_location_print_pages,
     normalize_aushang_ansicht,
+    split_rows_evenly,
+    AUSHANG_GEMEINSAM_MAX_ZEILEN,
 )
 
 
@@ -111,6 +113,26 @@ class AushangAnsichtTests(unittest.TestCase):
         )
         self.assertEqual([row["startzeit"] for row in pages[1]["rows"]], ["11:10", "11:20"])
         self.assertEqual(pages[1]["labels"][4], "Jg. 9")
+
+    def test_split_rows_evenly(self):
+        self.assertEqual(split_rows_evenly([], 8), [])
+        self.assertEqual([len(t) for t in split_rows_evenly(list(range(8)), 8)], [8])
+        self.assertEqual([len(t) for t in split_rows_evenly(list(range(15)), 8)], [8, 7])
+        self.assertEqual([len(t) for t in split_rows_evenly(list(range(9)), 8)], [5, 4])
+        self.assertEqual([len(t) for t in split_rows_evenly(list(range(17)), 8)], [6, 6, 5])
+        self.assertEqual(split_rows_evenly(list(range(15)), 8)[1][0], 8)
+
+    def test_gemeinsam_long_plan_split_evenly_over_pages(self):
+        slots = [
+            _slot(1, 7, f"{8 + i // 6:02d}:{(i % 6) * 10:02d}", "7a", "7b")
+            for i in range(15)
+        ]
+        groups = [{"court": {"id": 1, "name": "Feld 1"}, "slots": slots}]
+        _, pages = build_location_print_page_gemeinsam(groups)
+        self.assertEqual([len(p["rows"]) for p in pages], [8, 7])
+        self.assertEqual([(p["teil"], p["teile"]) for p in pages], [(1, 2), (2, 2)])
+        self.assertTrue(all(len(p["rows"]) <= AUSHANG_GEMEINSAM_MAX_ZEILEN for p in pages))
+        self.assertEqual(pages[1]["rows"][0]["startzeit"], "09:20")
 
     def test_gemeinsam_without_slots_has_no_page(self):
         courts, pages = build_location_print_page_gemeinsam([])

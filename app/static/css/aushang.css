@@ -161,4 +161,40 @@
         break-inside: avoid;
         page-break-inside: avoid;
     }
+
+    /* Gemeinsamer Aushang (alle Jahrgaenge einer Sportart): grosse Schrift,
+       damit er aus ein paar Metern lesbar ist. Die Zeilen je Seite begrenzt
+       AUSHANG_GEMEINSAM_MAX_ZEILEN in schedule_grid_service.py. */
+    .aushang-gross .aushang-page-head h2 {
+        font-size: 20pt;
+    }
+
+    .aushang-gross .aushang-page-head .aushang-competition {
+        font-size: 16pt;
+    }
+
+    .aushang-gross .aushang-table {
+        font-size: 18pt;
+    }
+
+    .aushang-gross .aushang-table td {
+        padding: 4px 8px;
+    }
+
+    .aushang-gross .aushang-entry + .aushang-entry {
+        margin-top: 2px;
+        padding-top: 2px;
+    }
+
+    .aushang-gross .aushang-table th {
+        font-size: 12pt;
+    }
+
+    .aushang-gross .aushang-time-col {
+        width: 110px;
+    }
+
+    .aushang-gross .aushang-comp {
+        font-size: 11pt;
+    }
 }
