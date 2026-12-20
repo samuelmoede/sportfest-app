@@ -114,6 +114,22 @@ class AushangAnsichtTests(unittest.TestCase):
         self.assertEqual([row["startzeit"] for row in pages[1]["rows"]], ["11:10", "11:20"])
         self.assertEqual(pages[1]["labels"][4], "Jg. 9")
 
+    def test_gemeinsam_label_names_teilmannschaft(self):
+        jungen = _slot(6, 9, "11:30", "9b", "9g", sport="Tischtennis")
+        jungen["teilmannschaft"] = "Jungen"
+        maedchen = _slot(7, 9, "11:30", "9b", "9g", sport="Tischtennis")
+        maedchen["teilmannschaft"] = "Mädchen"
+        ohne = _slot(8, 10, "11:30", "10a", "10f", sport="Tischtennis")
+        groups = [
+            {"court": {"id": 1, "name": "Platte 1"}, "slots": [jungen]},
+            {"court": {"id": 6, "name": "Platte 6"}, "slots": [maedchen]},
+            {"court": {"id": 9, "name": "Platte 9"}, "slots": [ohne]},
+        ]
+        _, pages = build_location_print_page_gemeinsam(groups)
+        self.assertEqual(pages[0]["labels"][6], "Jg. 9 · Jungen")
+        self.assertEqual(pages[0]["labels"][7], "Jg. 9 · Mädchen")
+        self.assertEqual(pages[0]["labels"][8], "Jg. 10")
+
     def test_split_rows_evenly(self):
         self.assertEqual(split_rows_evenly([], 8), [])
         self.assertEqual([len(t) for t in split_rows_evenly(list(range(8)), 8)], [8])

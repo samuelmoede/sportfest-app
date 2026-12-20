@@ -353,6 +353,7 @@ def create_router(
         placement_points: str = Form(""),
         team_ids: List[str] = Form([]),
         regeln: Optional[str] = Form(None),
+        einspielzeit_minuten: Optional[str] = Form(None),
     ):
         try:
             points_win_value = float(points_win.strip().replace(",", "."))
@@ -445,6 +446,19 @@ def create_router(
                     "UPDATE competitions SET regeln = ? WHERE id = ?",
                     (normalisiere_regeln(regeln), competition_id),
                 )
+
+            if einspielzeit_minuten is not None:
+                # Einspielzeit (nur Anzeige im Tagesplan); fehlt das Feld oder
+                # ist es ungueltig, bleibt der gespeicherte Wert.
+                try:
+                    einspielzeit_value = int(einspielzeit_minuten.strip() or 0)
+                except ValueError:
+                    einspielzeit_value = None
+                if einspielzeit_value is not None and 0 <= einspielzeit_value <= 180:
+                    conn.execute(
+                        "UPDATE competitions SET einspielzeit_minuten = ? WHERE id = ?",
+                        (einspielzeit_value, competition_id),
+                    )
 
             # Update explicit team assignments: clear then re-insert
             conn.execute("DELETE FROM competition_teams WHERE competition_id = ?", (competition_id,))

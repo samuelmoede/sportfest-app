@@ -296,6 +296,9 @@
                 <label>Endzeit</label>
                 <input type="time" name="end_time" value="{{ c.end_time or '' }}">
 
+                <label title="Zeit vor dem ersten Spiel, nur Anzeige im Tagesplan. 0 = kein Einspielen.">Einspielzeit (Min.)</label>
+                <input type="number" name="einspielzeit_minuten" value="{{ c.einspielzeit_minuten or 0 }}" min="0" max="180">
+
                 <label>Ort</label>
                 <select name="location">
                     <option value="">Keine Angabe</option>
