@@ -42,7 +42,7 @@
         {% set sportarten = [] %}
         {% for comp in page.competitions %}{% set sport = comp.competition_name.split(' Jahrgang')[0].strip() %}{% if sport not in sportarten %}{% set _ = sportarten.append(sport) %}{% endif %}{% endfor %}
         {% set mehrere_sportarten = sportarten|length > 1 %}
-        <p class="aushang-competition">{{ sportarten|join(" / ") }} &middot; {% if page.jahrgaenge|length > 1 %}Jahrgänge {{ page.jahrgaenge|join(", ") }}{% else %}Jahrgang {{ page.jahrgaenge|join(", ") }}{% endif %}</p>
+        <p class="aushang-competition">{{ sportarten|join(" / ") }} &middot; {% if page.jahrgaenge|length > 1 %}Jahrgänge {{ page.jahrgaenge|join(", ") }}{% elif page.jahrgaenge %}Jahrgang {{ page.jahrgaenge|join(", ") }}{% else %}Alle Jahrgänge{% endif %}</p>
         {% else %}
         <p class="aushang-competition">{{ page.competition_name.split(' Jahrgang')[0].strip() }} &middot; Jahrgang {{ page.jahrgang }}</p>
         {% endif %}
@@ -75,7 +75,7 @@
                     <div class="aushang-entry">
                         {% if page.gemeinsam or slot.gruppe or slot.phase in ("Halbfinale", "Finale", "Spiel um Platz 3", "Kleines Finale", "Platzierung") %}
                         <div class="aushang-comp">
-                            {%- if page.gemeinsam %}{% if mehrere_sportarten %}{{ slot.competition_name.split(' Jahrgang')[0].strip() }} {% endif %}Jg. {{ slot.jahrgang }}{% if slot.gruppe or slot.phase in ("Halbfinale", "Finale", "Spiel um Platz 3", "Kleines Finale", "Platzierung") %} &middot; {% endif %}{% endif %}
+                            {%- if page.gemeinsam %}{% if mehrere_sportarten %}{{ (slot.competition_name or '').split(' Jahrgang')[0].strip() }} {% endif %}{{ page.labels.get(slot.competition_id, '') }}{% if slot.gruppe or slot.phase in ("Halbfinale", "Finale", "Spiel um Platz 3", "Kleines Finale", "Platzierung") %} &middot; {% endif %}{% endif %}
                             {%- if slot.gruppe %}Gr. {{ slot.gruppe }}
                             {%- elif slot.phase == "Halbfinale" %}HF
                             {%- elif slot.phase == "Finale" %}Finale
