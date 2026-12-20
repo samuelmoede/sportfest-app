@@ -575,6 +575,57 @@ def build_location_print_pages(court_groups):
     return courts, pages
 
 
+AUSHANG_ANSICHT_GETRENNT = "getrennt"
+AUSHANG_ANSICHT_GEMEINSAM = "gemeinsam"
+
+
+def normalize_aushang_ansicht(value):
+    """'gemeinsam' = alle Jahrgaenge eines Ortes auf einem Plan, sonst
+    (Standard, auch bei unbekannten Werten) je Wettbewerb eine eigene Seite."""
+    if (value or "").strip().lower() == AUSHANG_ANSICHT_GEMEINSAM:
+        return AUSHANG_ANSICHT_GEMEINSAM
+    return AUSHANG_ANSICHT_GETRENNT
+
+
+def build_location_print_page_gemeinsam(court_groups):
+    """Gegenstueck zu build_location_print_pages fuer den gemeinsamen Aushang:
+    alle Wettbewerbe/Jahrgaenge eines Ortes in einem Plan (eine Zeile je
+    Startzeit), damit man nicht auf mehrere Listen schauen muss. Liefert
+    (courts, pages) mit hoechstens einer Seite; die Seite kennt die
+    enthaltenen Wettbewerbe in der Reihenfolge ihres ersten Spiels."""
+    courts, rows = build_location_print_grid(court_groups)
+    if not rows:
+        return courts, []
+
+    ordered_slots = sorted(
+        (
+            slot
+            for group in court_groups
+            for slot in group["slots"]
+            if not slot.get("is_gap")
+        ),
+        key=lambda slot: parse_slot_time(slot["startzeit"]),
+    )
+    competitions = []
+    seen = set()
+    for slot in ordered_slots:
+        if slot["competition_id"] in seen:
+            continue
+        seen.add(slot["competition_id"])
+        competitions.append({
+            "competition_id": slot["competition_id"],
+            "competition_name": slot["competition_name"],
+            "jahrgang": slot["jahrgang"],
+        })
+
+    return courts, [{
+        "gemeinsam": True,
+        "competitions": competitions,
+        "jahrgaenge": sorted({c["jahrgang"] for c in competitions if c["jahrgang"] is not None}),
+        "rows": rows,
+    }]
+
+
 def get_location_schedule_sections(
     competition_id: Optional[int] = None,
     jahrgang: Optional[int] = None,
