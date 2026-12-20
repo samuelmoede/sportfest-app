@@ -197,6 +197,131 @@
     .timing-edit-form input[type="number"] {
         width: 70px;
     }
+
+    /* Kompaktes Raster: mehr Felder nebeneinander (inline, weil Teil-CSS
+       ohne ?v von Cloudflare/Browser alt ausgeliefert werden kann). */
+    .editor-time-grid.editor-kompakt {
+        grid-template-columns: 64px repeat(var(--editor-court-count), minmax(180px, 1fr));
+        grid-auto-rows: minmax(0, auto);
+        gap: 6px;
+        /* max-content würde jede Spalte auf volle Textbreite ziehen. */
+        width: auto;
+    }
+
+    .editor-kompakt .editor-time-corner,
+    .editor-kompakt .editor-time-label {
+        padding: 8px 4px;
+        font-size: 0.9rem;
+    }
+
+    .editor-kompakt .editor-court-column {
+        gap: 6px;
+        padding: 0 6px 6px;
+        min-width: 0;
+    }
+
+    .editor-kompakt .editor-court-heading {
+        margin: 0 -6px;
+        padding: 8px 10px;
+        font-size: 1rem;
+        line-height: 1.25;
+    }
+
+    .editor-kompakt .editor-time-cell {
+        gap: 6px;
+        min-height: 0;
+        padding: 3px;
+    }
+
+    .editor-kompakt .editor-time-cell.is-empty::after {
+        min-height: 40px;
+    }
+
+    .schedule-editor-page .editor-kompakt .slot-card {
+        padding: 8px 10px;
+        border-radius: 10px;
+    }
+
+    .editor-kompakt .editor-slot-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .editor-kompakt .slot-select {
+        margin: 0;
+        flex: 0 0 auto;
+    }
+
+    .editor-kompakt .slot-select input {
+        margin: 0;
+        width: 16px;
+        height: 16px;
+    }
+
+    .schedule-editor-page .editor-kompakt .slot-teams {
+        flex: 1 1 auto;
+        flex-direction: row;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 6px;
+        margin: 0;
+        font-size: 1rem;
+    }
+
+    .editor-kompakt .slot-teams > span {
+        color: var(--muted);
+        font-size: 0.85rem;
+    }
+
+    .schedule-editor-page .editor-kompakt .slot-footer {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px 6px;
+        margin-top: 4px;
+        font-size: 0.8rem;
+        color: var(--muted);
+    }
+
+    .editor-kompakt .slot-footer .badge {
+        padding: 1px 8px;
+        font-size: 0.72rem;
+    }
+
+    .schedule-editor-page .editor-kompakt .slot-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+        margin-top: 6px;
+    }
+
+    .schedule-editor-page .editor-kompakt .slot-actions form,
+    .schedule-editor-page .editor-kompakt .slot-actions button {
+        width: auto;
+    }
+
+    .schedule-editor-page .editor-kompakt .slot-actions button {
+        min-height: 0;
+        padding: 4px 10px;
+        font-size: 0.8rem;
+        line-height: 1.2;
+    }
+
+    .schedule-editor-page .editor-kompakt .slot-actions .editor-icon-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 30px;
+        height: 30px;
+        padding: 0;
+    }
+
+    .editor-kompakt .editor-icon-button .icon {
+        width: 16px;
+        height: 16px;
+    }
 </style>
 
 <div class="schedule-editor-page">
@@ -1000,7 +1125,7 @@
 </div>
 
 <div class="editor-time-grid-scroll">
-<section class="editor-time-grid" style="--editor-court-count: {{ groups|length }};">
+<section class="editor-time-grid editor-kompakt" style="--editor-court-count: {{ groups|length }};">
     <div class="editor-time-corner">Zeit</div>
     {% for startzeit in editor_time_marks %}
     <div class="editor-time-label" style="grid-row: {{ loop.index + 1 }};">{{ startzeit }}</div>
@@ -1024,20 +1149,19 @@
                  data-slot-id="{{ s.id }}"
                  data-time="{{ s.startzeit }}">
 
-                <label class="slot-select">
-                    <input
-                        type="checkbox"
-                        class="slot-checkbox"
-                        name="slot_ids"
-                        value="{{ s.id }}"
-                        onclick="event.stopPropagation();"
-                    >
-                    auswählen
-                </label>
+                <div class="editor-slot-head">
+                    <label class="slot-select" title="Auswählen (für „Markierte löschen“)">
+                        <input
+                            type="checkbox"
+                            class="slot-checkbox"
+                            name="slot_ids"
+                            value="{{ s.id }}"
+                            aria-label="{{ s.startzeit }} {% if s.slot_typ == 'Spiel' %}{{ s.team_a or '?' }} gegen {{ s.team_b or '?' }}{% else %}{{ s.slot_typ }}{% endif %} auswählen"
+                            onclick="event.stopPropagation();"
+                        >
+                    </label>
 
-                <div class="slot-type">{{ s.slot_typ }}</div>
-
-                {% if s.slot_typ == "Spiel" %}
+                    {% if s.slot_typ == "Spiel" %}
                     <div class="slot-teams">
                         <strong>{{ s.team_a or "?" }}</strong>
                         <span>
@@ -1049,14 +1173,15 @@
                         </span>
                         <strong>{{ s.team_b or "?" }}</strong>
                     </div>
-                {% else %}
+                    {% else %}
                     <div class="slot-teams">
                         <strong>{{ s.slot_typ }}</strong>
                         {% if s.note %}
                             <span>{{ s.note }}</span>
                         {% endif %}
                     </div>
-                {% endif %}
+                    {% endif %}
+                </div>
 
                 <div class="slot-footer">
                     <span>{{ s.phase }}{% if s.gruppe %} ({{ s.gruppe }}){% endif %}</span>
@@ -1068,7 +1193,7 @@
                 </div>
 
                 <div class="slot-actions">
-                    <button type="button"
+                    <button type="button" class="editor-icon-button" title="Bearbeiten" aria-label="Bearbeiten"
                             onclick="openEditSlotModal(
                                 '{{ s.id }}',
                                 '{{ s.competition_id }}',
@@ -1082,7 +1207,7 @@
                                 '{{ s.status }}',
                                 '{{ s.note or "" }}'
                             )">
-                        Bearbeiten
+                        {{ icon("pencil") }}
                     </button>
 
                     {% if s.slot_typ == 'Spiel' and s.competition_type != 'Sechskampf' and s.status == 'läuft' %}
@@ -1092,11 +1217,11 @@
                     {% endif %}
 
                     <form method="post" action="/slot/{{ s.id }}/copy">
-                        <button type="submit" onclick="event.stopPropagation();">Kopieren</button>
+                        <button type="submit" class="editor-icon-button" title="Kopieren" aria-label="Kopieren" onclick="event.stopPropagation();">{{ icon("copy") }}</button>
                     </form>
 
                     <form method="post" action="/slot/{{ s.id }}/delete" onsubmit="return confirm('Slot wirklich löschen?');">
-                        <button class="danger" type="submit" onclick="event.stopPropagation();">Löschen</button>
+                        <button class="danger editor-icon-button" type="submit" title="Löschen" aria-label="Löschen" onclick="event.stopPropagation();">{{ icon("trash-2") }}</button>
                     </form>
                 </div>
             </div>
