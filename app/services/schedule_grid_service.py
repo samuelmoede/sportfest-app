@@ -589,14 +589,12 @@ def normalize_aushang_ansicht(value):
 
 def build_location_print_page_gemeinsam(court_groups):
     """Gegenstueck zu build_location_print_pages fuer den gemeinsamen Aushang:
-    alle Wettbewerbe/Jahrgaenge eines Ortes in einem Plan (eine Zeile je
-    Startzeit), damit man nicht auf mehrere Listen schauen muss. Liefert
-    (courts, pages) mit hoechstens einer Seite; die Seite kennt die
-    enthaltenen Wettbewerbe in der Reihenfolge ihres ersten Spiels."""
-    courts, rows = build_location_print_grid(court_groups)
-    if not rows:
-        return courts, []
-
+    alle Jahrgaenge einer Sportart an einem Ort in einem Plan (eine Zeile je
+    Startzeit), damit man nicht auf mehrere Listen schauen muss. Jede
+    Sportart (z. B. erst Zweifelderball, danach Volleyball) beginnt auf einer
+    eigenen Seite; das Jahrgangsfinale zaehlt zu seiner Sportart. Seiten in
+    der Reihenfolge des ersten Spiels; jede Seite kennt ihre Wettbewerbe."""
+    courts = [group["court"] for group in court_groups]
     ordered_slots = sorted(
         (
             slot
@@ -606,34 +604,63 @@ def build_location_print_page_gemeinsam(court_groups):
         ),
         key=lambda slot: parse_slot_time(slot["startzeit"]),
     )
-    competitions = []
+
+    sport_order = []
+    competitions_by_sport = {}
     seen = set()
     for slot in ordered_slots:
+        sport = _aushang_sportart(slot)
+        if sport not in competitions_by_sport:
+            competitions_by_sport[sport] = []
+            sport_order.append(sport)
         if slot["competition_id"] in seen:
             continue
         seen.add(slot["competition_id"])
-        competitions.append({
+        competitions_by_sport[sport].append({
             "competition_id": slot["competition_id"],
             "competition_name": slot["competition_name"] or "",
             "jahrgang": slot["jahrgang"],
             "label": _aushang_jahrgang_label(slot),
         })
 
-    # Jahrgangsfinale (z. B. 7 gegen 8) speichert jahrgang = 'mixed': nur
-    # echte Jahrgangszahlen kommen in den Kopf, sonst scheitert das Sortieren
-    # an int/str gemischt.
-    jahrgaenge = sorted({
-        int(c["jahrgang"]) for c in competitions
-        if str(c["jahrgang"]).strip().isdigit()
-    })
+    pages = []
+    for sport in sport_order:
+        filtered_groups = [
+            {
+                "court": group["court"],
+                "slots": [
+                    slot for slot in group["slots"]
+                    if not slot.get("is_gap") and _aushang_sportart(slot) == sport
+                ],
+            }
+            for group in court_groups
+        ]
+        _, rows = build_location_print_grid(filtered_groups)
+        competitions = competitions_by_sport[sport]
+        # Jahrgangsfinale (z. B. 7 gegen 8) speichert jahrgang = 'mixed': nur
+        # echte Jahrgangszahlen kommen in den Kopf, sonst scheitert das
+        # Sortieren an int/str gemischt.
+        jahrgaenge = sorted({
+            int(c["jahrgang"]) for c in competitions
+            if str(c["jahrgang"]).strip().isdigit()
+        })
+        pages.append({
+            "gemeinsam": True,
+            "sportart": sport,
+            "competitions": competitions,
+            "jahrgaenge": jahrgaenge,
+            "labels": {c["competition_id"]: c["label"] for c in competitions},
+            "rows": rows,
+        })
 
-    return courts, [{
-        "gemeinsam": True,
-        "competitions": competitions,
-        "jahrgaenge": jahrgaenge,
-        "labels": {c["competition_id"]: c["label"] for c in competitions},
-        "rows": rows,
-    }]
+    return courts, pages
+
+
+def _aushang_sportart(slot):
+    sportart = (slot.get("sportart") or "").strip()
+    if sportart:
+        return sportart
+    return (slot.get("competition_name") or "").split(" Jahrgang")[0].strip()
 
 
 def _aushang_jahrgang_label(slot):

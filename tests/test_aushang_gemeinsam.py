@@ -93,6 +93,25 @@ class AushangAnsichtTests(unittest.TestCase):
         self.assertEqual(pages[0]["labels"][1], "Jg. 7")
         self.assertEqual(pages[0]["labels"][3], "Jahrgangsfinale 7/8")
 
+    def test_gemeinsam_each_sportart_starts_new_page(self):
+        groups = _court_groups()
+        final = _slot(3, "mixed", "10:45", None, None)
+        final["competition_name"] = "Zweifelderball Jahrgangsfinale 7/8"
+        final["sportart"] = "Zweifelderball"
+        groups[0]["slots"].append(final)
+        groups[0]["slots"].append(_slot(4, 9, "11:10", "9b", "9g", sport="Volleyball"))
+        groups[1]["slots"].append(_slot(5, 10, "11:20", "10a", "10f", sport="Volleyball"))
+        _, pages = build_location_print_page_gemeinsam(groups)
+        self.assertEqual([p["sportart"] for p in pages], ["Zweifelderball", "Volleyball"])
+        self.assertEqual(pages[0]["jahrgaenge"], [7, 8])
+        self.assertEqual(pages[1]["jahrgaenge"], [9, 10])
+        self.assertEqual(
+            [row["startzeit"] for row in pages[0]["rows"]],
+            ["08:10", "08:20", "08:30", "10:45"],
+        )
+        self.assertEqual([row["startzeit"] for row in pages[1]["rows"]], ["11:10", "11:20"])
+        self.assertEqual(pages[1]["labels"][4], "Jg. 9")
+
     def test_gemeinsam_without_slots_has_no_page(self):
         courts, pages = build_location_print_page_gemeinsam([])
         self.assertEqual(courts, [])
