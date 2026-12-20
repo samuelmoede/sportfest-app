@@ -644,16 +644,44 @@ def build_location_print_page_gemeinsam(court_groups):
             int(c["jahrgang"]) for c in competitions
             if str(c["jahrgang"]).strip().isdigit()
         })
-        pages.append({
-            "gemeinsam": True,
-            "sportart": sport,
-            "competitions": competitions,
-            "jahrgaenge": jahrgaenge,
-            "labels": {c["competition_id"]: c["label"] for c in competitions},
-            "rows": rows,
-        })
+        teile = split_rows_evenly(rows, AUSHANG_GEMEINSAM_MAX_ZEILEN)
+        for teil_index, teil_rows in enumerate(teile, start=1):
+            pages.append({
+                "gemeinsam": True,
+                "sportart": sport,
+                "competitions": competitions,
+                "jahrgaenge": jahrgaenge,
+                "labels": {c["competition_id"]: c["label"] for c in competitions},
+                "rows": teil_rows,
+                "teil": teil_index,
+                "teile": len(teile),
+            })
 
     return courts, pages
+
+
+# Gemeinsamer Aushang wird in grosser Schrift gedruckt (gut lesbar aus ein
+# paar Metern). So viele Zeitzeilen passen auf eine A4-Seite quer; laengere
+# Plaene werden gleichmaessig auf mehrere Seiten verteilt (z. B. 15 -> 8 + 7
+# statt 10 + 5), damit keine halb leere Seite entsteht.
+AUSHANG_GEMEINSAM_MAX_ZEILEN = 8
+
+
+def split_rows_evenly(rows, max_rows):
+    """Teilt rows in moeglichst gleich grosse, zusammenhaengende Stuecke mit
+    hoechstens max_rows Zeilen; vordere Stuecke bekommen den Rest."""
+    if not rows:
+        return []
+    max_rows = max(1, int(max_rows))
+    anzahl = -(-len(rows) // max_rows)
+    basis, rest = divmod(len(rows), anzahl)
+    teile = []
+    start = 0
+    for index in range(anzahl):
+        groesse = basis + (1 if index < rest else 0)
+        teile.append(rows[start:start + groesse])
+        start += groesse
+    return teile
 
 
 def _aushang_sportart(slot):
