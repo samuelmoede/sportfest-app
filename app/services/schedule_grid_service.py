@@ -88,7 +88,7 @@ def get_all_slots(
     competition_ids: Optional[list] = None,
 ):
     query = """
-        SELECT slots.*, c.name AS competition_name, c.sportart, c.jahrgang,
+        SELECT slots.*, c.name AS competition_name, c.sportart, c.jahrgang, c.teilmannschaft,
                c.location AS competition_location,
                c.competition_type,
                c.game_duration_minutes,
@@ -692,12 +692,15 @@ def _aushang_sportart(slot):
 
 
 def _aushang_jahrgang_label(slot):
-    """Kurzer Vermerk je Begegnung im gemeinsamen Aushang: 'Jg. 7' bei
-    normalen Wettbewerben, sonst (Jahrgangsfinale, jahrgang 'mixed') der
+    """Kurzer Vermerk je Begegnung im gemeinsamen Aushang: 'Jg. 7' bzw.
+    'Jg. 9 · Jungen' bei normalen Wettbewerben, sonst (Jahrgangsfinale, jahrgang 'mixed') der
     Namensteil hinter der Sportart, z. B. 'Jahrgangsfinale 7/8'."""
     jahrgang = str(slot.get("jahrgang") if slot.get("jahrgang") is not None else "").strip()
     if jahrgang.isdigit():
-        return f"Jg. {int(jahrgang)}"
+        # Teilmannschaften (z. B. Tischtennis Jungen/Maedchen) stehen mit
+        # dabei, damit am Aushang klar ist, wer an welche Platte gehoert.
+        teil = str(slot.get("teilmannschaft") or "").strip()
+        return f"Jg. {int(jahrgang)} · {teil}" if teil else f"Jg. {int(jahrgang)}"
     name = (slot.get("competition_name") or "").strip()
     sportart = (slot.get("sportart") or "").strip()
     if sportart and name.startswith(sportart):
