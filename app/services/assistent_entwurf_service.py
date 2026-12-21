@@ -709,6 +709,7 @@ def _daten_aus_veranstaltung(conn, event_id):
                     "finale": "Finale" in phasen,
                     "platz3": "Spiel um Platz 3" in phasen,
                     "platzierungsrunde": "Platzierungsrunde" in phasen,
+                    "kreuzrunde": "Kreuzrunde" in phasen,
                 }
         if competition["teilmannschaft"]:
             teile = parse_teilmannschaften(einstellung.get("teilmannschaften"))

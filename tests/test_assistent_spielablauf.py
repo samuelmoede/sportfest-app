@@ -20,7 +20,7 @@ from app.services.assistent_planung_service import ablauf_vorlagen, plane
 class VorlagenTest(unittest.TestCase):
     def test_neun_klassen(self):
         keys = [v["key"] for v in ablauf_vorlagen(9)]
-        self.assertEqual(keys, ["platzierung", "gruppen_halbfinale", "tabelle", "jeder_gegen_jeden", "ko_runde"])
+        self.assertEqual(keys, ["platzierung", "kreuzrunde", "gruppen_halbfinale", "tabelle", "jeder_gegen_jeden", "ko_runde"])
 
     def test_vier_klassen(self):
         self.assertEqual([v["key"] for v in ablauf_vorlagen(4)], ["jeder_gegen_jeden", "ko_runde"])

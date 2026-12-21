@@ -37,7 +37,9 @@ from app.services.schedule_generator_service import (
     _jeder_gegen_jeden_pairings,
     _schedule_pairings_into_rounds,
     faire_spiele_je_team,
+    gesamttabelle_endspiel_platzhalter,
     halbfinal_notizen,
+    kreuzrunde_platzhalter,
     platzierungs_endspiel_platzhalter,
     platzierungsrunde_platzhalter,
     spiele_je_team_neun,
@@ -97,7 +99,7 @@ def _rr_runden(pairings, team_names, court_ids):
     return runden
 
 
-KO_FELDER = ("halbfinale", "finale", "platz3", "platzierungsrunde")
+KO_FELDER = ("halbfinale", "finale", "platz3", "platzierungsrunde", "kreuzrunde")
 
 
 def ko_optionen(einstellungen):
@@ -114,8 +116,16 @@ def ko_effektiv(ko, hat_gruppen, mehrere_felder):
     Feldern."""
     ko = ko or {}
     standard = {"halbfinale": hat_gruppen, "finale": True, "platz3": mehrere_felder,
-                "platzierungsrunde": False}
+                "platzierungsrunde": False, "kreuzrunde": False}
     wirksam = {key: (standard[key] if ko.get(key) is None else bool(ko[key])) for key in KO_FELDER}
+    if wirksam["kreuzrunde"]:
+        # Kreuzrunde mit Gesamtwertung ersetzt Halbfinale, Spiel um Platz 3
+        # und Platzierungsrunde; Endspiele (Platz 3/5/7, Finale) gehoeren
+        # fest dazu.
+        wirksam["halbfinale"] = False
+        wirksam["platz3"] = False
+        wirksam["platzierungsrunde"] = False
+        wirksam["finale"] = True
     if wirksam["platzierungsrunde"]:
         # Platzierungsrunde ersetzt Halbfinale und Spiel um Platz 3; das
         # Finale (1. gegen 2. der besten Platzierungsgruppe) bleibt waehlbar.
@@ -128,6 +138,20 @@ def platzierungsrunde_moeglich(team_count):
     """Vorrunde in 3 Gruppen a 3 + Platzierungsrunde: derzeit bei 9 Teams
     (z. B. drei Jahrgaenge mit je drei Klassen)."""
     return team_count == 9
+
+
+def _kreuzrunde_runden(pairings, court_ids):
+    """Kreuzrunde nach der Vorrunde (3 Runden, je Runde ein Spiel je
+    Vorrundenplatz, bei weniger Feldern aufgeteilt), danach Spiele um Platz
+    3, 5, 7 parallel und zum Schluss allein das Finale."""
+    gruppen = sorted({gruppe for _a, _b, gruppe in pairings if gruppe})
+    runden = []
+    for runde in kreuzrunde_platzhalter(gruppen):
+        for i in range(0, len(runde), len(court_ids)):
+            runden.append(runde[i:i + len(court_ids)])
+    if runden:
+        runden.extend(gesamttabelle_endspiel_platzhalter(len(court_ids)))
+    return runden
 
 
 def _platzierungs_runden(pairings, court_ids, ko):
@@ -200,6 +224,13 @@ def baue_runden(modus, team_names, court_ids, spiele_pro_team=2, ko=None):
     if modus == "hin_rueckrunde":
         return _rr_runden(_hin_rueckrunde_pairings(team_names), team_names, court_ids)
     if modus == "gruppenphase_ko":
+        if (ko or {}).get("kreuzrunde") and platzierungsrunde_moeglich(len(team_names)):
+            # Vorrunde je Gruppe (2 Spiele je Team), dann Kreuzrunde,
+            # Gesamttabelle und Endspiele.
+            pairings = _build_pairings(team_names, 2)
+            runden = _rr_runden(pairings, team_names, court_ids)
+            runden.extend(_kreuzrunde_runden(pairings, court_ids))
+            return runden
         if (ko or {}).get("platzierungsrunde") and platzierungsrunde_moeglich(len(team_names)):
             # Vorrunde je Gruppe (2 Spiele je Team), dann Platzierungsrunde.
             pairings = _build_pairings(team_names, 2)
@@ -363,6 +394,7 @@ def runden_info(block, eintraege, blocker, ergebnis):
         "gruppen_runden": geplant - ko_runden,
         "spiele": len(ergebnis["slots"]),
         "platzierung": any(slot["phase"] == "Platzierungsrunde" for slot in ergebnis["slots"]),
+        "kreuzrunde": any(slot["phase"] == "Kreuzrunde" for slot in ergebnis["slots"]),
         "takt": block["spielzeit"] + block["wechselzeit"],
     }
 
@@ -518,6 +550,16 @@ def ablauf_vorlagen(team_count):
             "einstellung": {"modus": "gruppenphase_ko", "spiele_pro_team": 2,
                             "ko": {"platzierungsrunde": True, "finale": True}},
         })
+        vorlagen.append({
+            "key": "kreuzrunde",
+            "titel": "Vorrunde mit Kreuzrunde und Gesamtwertung",
+            "text": "Gruppen à 3 (z. B. je Jahrgang), danach spielen Erste, Zweite und Dritte "
+                    "jahrgangsübergreifend gegeneinander. Eine Gesamttabelle aus allen Spielen "
+                    "entscheidet; zum Schluss Spiele um Platz 3, 5 und 7, danach allein das Finale.",
+            "spiele": "4 Spiele je Klasse, 8 Klassen dazu ein Endspiel",
+            "einstellung": {"modus": "gruppenphase_ko", "spiele_pro_team": 2,
+                            "ko": {"kreuzrunde": True, "finale": True}},
+        })
     if n in (6, 7, 9):
         vorlagen.append({
             "key": "gruppen_halbfinale",
@@ -565,6 +607,8 @@ def _aktuelle_vorlage(eintrag):
     if modus != "gruppenphase_ko":
         return None
     ko = wb.get("ko_effektiv") or {}
+    if ko.get("kreuzrunde") and platzierungsrunde_moeglich(len(eintrag["team_names"])):
+        return "kreuzrunde"
     if ko.get("platzierungsrunde") and platzierungsrunde_moeglich(len(eintrag["team_names"])):
         return "platzierung" if ko.get("finale") else None
     if wb.get("hat_gruppen") and ko.get("halbfinale") and ko.get("finale"):
