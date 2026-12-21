@@ -17,7 +17,7 @@
     </div>
 </article>
 {% else %}
-<article class="slot-card {{ s.status }}">
+<article class="slot-card {{ s.status }}" data-slot-id="{{ s.id }}">
     <div class="slot-time">
         Geplant {{ s.startzeit }}{% if s.game_end_time %}–{{ s.game_end_time }}{% endif %}
     </div>
@@ -96,9 +96,28 @@
     }
 }
 </style>
-{% if beamer_mode and beamer_refresh_seconds %}
-<meta http-equiv="refresh" content="{{ beamer_refresh_seconds }}">
-{% endif %}
+<style>
+.spielplan-live-hinweis {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.85rem;
+    color: var(--muted, #64748b);
+}
+.spielplan-live-hinweis::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #16a34a;
+}
+.spielplan-live-hinweis.offline::before { background: #94a3b8; }
+@keyframes spielstand-neu {
+    from { box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.55); }
+    to { box-shadow: 0 0 0 3px rgba(22, 163, 74, 0); }
+}
+.slot-card.spielstand-neu { animation: spielstand-neu 2.5s ease-out; }
+</style>
 {% endblock %}
 
 {% block content %}
@@ -108,6 +127,7 @@
         <h1>Spielplan nach Ort</h1>
         <p>Turnhalle, Fußballplatz, Mensa und Schulhaus auf einen Blick.
         {% if beamer_mode %}Aktualisiert automatisch alle {{ beamer_refresh_seconds }} Sekunden.{% endif %}</p>
+        <p class="spielplan-live-hinweis" id="spielplan-live-hinweis" aria-live="polite">Live: Spielstände aktualisieren sich von selbst</p>
     </div>
 </header>
 
@@ -193,6 +213,7 @@
 </section>
 {% endif %}
 
+<div id="spielplan-live" data-live-sekunden="{{ beamer_refresh_seconds or 15 }}">
 {% for section in location_sections %}
 {% if not (sixkampf_rotation_competition and section.location == "Schulhaus") %}
 <section class="location-venue-section location-{{ section.location_key|lower }}">
@@ -290,6 +311,7 @@
     <p class="muted">Für die aktuelle Auswahl ist kein Spielplan vorhanden.</p>
 </section>
 {% endfor %}
+</div>
 
 <script>
 function parseTimestamp(timestamp) {
@@ -359,5 +381,71 @@ function updateScheduleTimers() {
 
 updateScheduleTimers();
 setInterval(updateScheduleTimers, 1000);
+
+// Live-Spielstände ohne Neuladen: dieselbe Seite (gleiche Filter) im
+// Hintergrund holen und nur den Spielplan-Bereich austauschen. Die URL
+// steht schon in der Cloudflare-Regel für öffentliche Leseseiten, viele
+// Zuschauer belasten den Server also nicht zusätzlich.
+(function () {
+    const bereich = document.getElementById('spielplan-live');
+    const hinweis = document.getElementById('spielplan-live-hinweis');
+    if (!bereich || !window.fetch || !window.DOMParser) return;
+    const sekunden = Math.max(5, Number(bereich.dataset.liveSekunden) || 15);
+    let laeuft = false;
+
+    function kartenStand(wurzel) {
+        const stand = {};
+        wurzel.querySelectorAll('.slot-card[data-slot-id]').forEach(karte => {
+            const score = karte.querySelector('.tournament-score');
+            const badge = karte.querySelector('.badge');
+            stand[karte.dataset.slotId] = [
+                score ? score.textContent.trim() : '',
+                badge ? badge.textContent.trim() : '',
+            ].join('|');
+        });
+        return stand;
+    }
+
+    function uhrzeit() {
+        return new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+
+    function aktualisieren() {
+        if (laeuft || document.hidden) return;
+        laeuft = true;
+        fetch(window.location.href, { cache: 'no-store', credentials: 'same-origin' })
+            .then(antwort => antwort.ok ? antwort.text() : Promise.reject(antwort.status))
+            .then(html => {
+                const neu = new DOMParser().parseFromString(html, 'text/html').getElementById('spielplan-live');
+                if (!neu) throw new Error('kein Spielplan');
+                const vorher = kartenStand(bereich);
+                bereich.innerHTML = neu.innerHTML;
+                const nachher = kartenStand(bereich);
+                Object.keys(nachher).forEach(id => {
+                    if (id in vorher && vorher[id] !== nachher[id]) {
+                        const karte = bereich.querySelector(`.slot-card[data-slot-id="${id}"]`);
+                        if (karte) karte.classList.add('spielstand-neu');
+                    }
+                });
+                updateScheduleTimers();
+                if (hinweis) {
+                    hinweis.classList.remove('offline');
+                    hinweis.textContent = `Live · Stand ${uhrzeit()}`;
+                }
+            })
+            .catch(() => {
+                if (hinweis) {
+                    hinweis.classList.add('offline');
+                    hinweis.textContent = 'Keine Verbindung · versuche es weiter';
+                }
+            })
+            .finally(() => { laeuft = false; });
+    }
+
+    setInterval(aktualisieren, sekunden * 1000);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) aktualisieren();
+    });
+})();
 </script>
 {% endblock %}
