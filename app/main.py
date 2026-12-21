@@ -3163,7 +3163,7 @@ def stop_round_slots(request: Request, slot_ids: List[int] = Form([])):
 
 
 @app.post("/slot/{slot_id}/finish")
-def finish_slot(slot_id: int):
+def finish_slot(slot_id: int, request: Request):
     with get_conn() as conn:
         finished_at = app_now_db_timestamp()
         conn.execute(
@@ -3171,6 +3171,11 @@ def finish_slot(slot_id: int):
             (finished_at, slot_id),
         )
         conn.commit()
+        slot = conn.execute(
+            "SELECT competition_id, slot_typ FROM slots WHERE id = ?", (slot_id,)
+        ).fetchone()
+    if slot is not None and slot["slot_typ"] == "Spiel":
+        folgephasen_automatisch_besetzen(slot["competition_id"], request)
 
     return RedirectResponse("/spielplan", status_code=303)
 
@@ -3348,7 +3353,14 @@ def save_slot(
         and slot["status"] != "beendet"
         and slot["slot_typ"] == "Spiel"
     )
-    if just_completed:
+    # Folgephase (Gruppensieger in Platzierungsrunde/Halbfinale/Finale,
+    # Jahrgangsfinale) sofort automatisch besetzen - auch nach einer Korrektur,
+    # die die Besetzung oben geleert hat. Der Besetzen-Knopf bleibt fuer ein
+    # erneutes Besetzen von Hand erhalten.
+    automatisch_besetzt = False
+    if (just_completed or (is_correction and not correction_blocked)) and slot["slot_typ"] == "Spiel":
+        automatisch_besetzt = folgephasen_automatisch_besetzen(slot["competition_id"], request)
+    if just_completed and not automatisch_besetzt:
         if slot["phase"] == "Gruppenphase" and group_phase_finished(slot["competition_id"]):
             if has_platzierungsrunde_slots(slot["competition_id"]):
                 phase_ready = PLATZIERUNGSRUNDE
@@ -3658,6 +3670,7 @@ def undo_slot_correction(
     rueckgaengig (Issue #50) - basiert auf dem im Aenderungsprotokoll ohnehin
     gespeicherten Vorher-Wert, statt eigene Undo-Historie zu fuehren."""
     correction_blocked = False
+    undo_done = False
     with get_conn() as conn:
         slot = conn.execute(
             "SELECT competition_id, status, score_a, score_b, phase FROM slots WHERE id = ?",
@@ -3706,6 +3719,10 @@ def undo_slot_correction(
                     conn, request, slot["competition_id"], slot["phase"]
                 )
                 conn.commit()
+                undo_done = True
+
+    if undo_done:
+        folgephasen_automatisch_besetzen(slot["competition_id"], request)
 
     redirect_updates = {}
     if not results_return_to and slot is not None:
@@ -3771,7 +3788,7 @@ def tabellen_csv_export(
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
 
-app.include_router(create_schedule_router(
+schedule_router = create_schedule_router(
     app_now_db_timestamp=app_now_db_timestamp,
     calculate_event_overall_ranking=calculate_event_overall_ranking,
     app_today=lambda: app_now().date(),
@@ -3782,7 +3799,15 @@ app.include_router(create_schedule_router(
     calculate_table=calculate_table,
     get_teams_for_competition=get_teams_for_competition,
     calculate_sixkampf_station_rotation=calculate_sixkampf_station_rotation,
-))
+)
+app.include_router(schedule_router)
+
+
+def folgephasen_automatisch_besetzen(competition_id: int, request: Request = None) -> bool:
+    """Siehe app/routes/schedule.py - dort liegen die Besetzen-Wege."""
+    return schedule_router.folgephasen_automatisch_besetzen(competition_id, request)
+
+
 # Einrichtungsassistent vor der Startseite/den Weiterleitungen (wizard.py),
 # damit /assistent/vorlagen usw. nie als alte /assistent/{event_id}-URL gelten.
 app.include_router(create_assistent_router())

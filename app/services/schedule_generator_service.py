@@ -410,6 +410,35 @@ def platzierungsrunde_paarungen(tabellen, slots_je_gruppe):
     return ergebnis
 
 
+def platzierungsrunde_teilbesetzung(gruppen_groessen, tabellen, slots_je_gruppe):
+    """Wie platzierungsrunde_paarungen, aber schon waehrend der Vorrunde:
+    Teams einer bereits fertigen Vorrundengruppe werden eingetragen, die
+    Seite einer noch laufenden Gruppe bleibt leer. gruppen_groessen: {gruppe:
+    anzahl teams} aller Vorrundengruppen, tabellen: {gruppe: sortierte rows}
+    nur der fertigen Gruppen. Gibt [(slot_id, team_a_id, team_b_id, notiz)]
+    zurueck oder None, wenn keine Platzierungsrunde moeglich ist."""
+    namen = sorted(gruppen_groessen)
+    pgruppen = platzierungs_gruppen(gruppen_groessen)
+    if not pgruppen:
+        return None
+    reihenfolge = platzierungs_reihenfolge(len(namen))
+    ergebnis = []
+    for pname, rang in pgruppen:
+        def seite(index):
+            gruppe = namen[index]
+            tabelle = tabellen.get(gruppe) or []
+            if rang < len(tabelle):
+                row = tabelle[rang]
+                return row["team_id"], f"{rang + 1}. Gruppe {gruppe} ({row['team']})"
+            return None, f"{rang + 1}. Gruppe {gruppe}"
+
+        for slot, (i, j) in zip(slots_je_gruppe.get(pname, []), reihenfolge):
+            team_a_id, text_a = seite(i)
+            team_b_id, text_b = seite(j)
+            ergebnis.append((slot["id"], team_a_id, team_b_id, f"{pname}: {text_a} gegen {text_b}"))
+    return ergebnis
+
+
 def platzierungs_endspiel_phase(name):
     """Endspiel einer Platzierungsgruppe: "Plätze 1–3" -> "Finale",
     "Plätze 4–6" -> "Spiel um Platz 4" usw."""
