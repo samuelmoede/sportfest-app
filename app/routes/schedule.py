@@ -23,7 +23,9 @@ from app.services.schedule_generator_service import (
     halbfinal_paarungen,
     platzierungs_endspiele,
     platzierungsrunde_paarungen,
+    platzierungsrunde_teilbesetzung,
     group_phase_finished,
+    has_platzierungsrunde_slots,
     has_semifinal_slots,
     semifinals_finished,
     validate_generated_plan,
@@ -60,6 +62,7 @@ from app.services.settings_service import get_beamer_refresh_seconds
 from app.services.ko_phase_service import (
     UEBERSCHREIBEN_PHASEN,
     get_ko_error_message,
+    get_next_phase_action,
     ueberschreiben_aktion,
 )
 from app.services.jahrgangsfinale_service import (
@@ -2012,5 +2015,143 @@ def create_router(
             conn.commit()
 
         return RedirectResponse(f"/spielplan-bearbeiten?competition_id={competition_id}", status_code=303)
+
+    def _platzierungsrunde_teilweise_besetzen(competition_id: int) -> bool:
+        """Traegt waehrend der Vorrunde die Teams bereits fertiger Gruppen in
+        die Platzierungsrunde ein (Gruppenerster -> "Plätze 1–3" usw.), damit
+        sie sehen, wo sie als Naechstes spielen. Nur solange die
+        Platzierungsrunde noch nicht begonnen hat."""
+        with get_conn() as conn:
+            ziel_slots = conn.execute("""
+                SELECT * FROM slots
+                WHERE competition_id = ? AND slot_typ = 'Spiel' AND phase = ?
+                ORDER BY startzeit, court_id, id
+            """, (competition_id, PLATZIERUNGSRUNDE)).fetchall()
+            if not ziel_slots or any(
+                slot["status"] != "geplant" or slot["score_a"] is not None or slot["score_b"] is not None
+                for slot in ziel_slots
+            ):
+                return False
+            gruppen_rows = conn.execute("""
+                SELECT gruppe,
+                       SUM(CASE WHEN status != 'beendet' THEN 1 ELSE 0 END) AS offen
+                FROM slots
+                WHERE competition_id = ? AND slot_typ = 'Spiel'
+                  AND phase = 'Gruppenphase' AND gruppe IS NOT NULL AND gruppe != ''
+                GROUP BY gruppe
+            """, (competition_id,)).fetchall()
+            gruppen_groessen = {}
+            for row in gruppen_rows:
+                teams = {
+                    team_id
+                    for team_row in conn.execute("""
+                        SELECT team_a_id, team_b_id FROM slots
+                        WHERE competition_id = ? AND slot_typ = 'Spiel'
+                          AND phase = 'Gruppenphase' AND gruppe = ?
+                    """, (competition_id, row["gruppe"])).fetchall()
+                    for team_id in (team_row["team_a_id"], team_row["team_b_id"])
+                    if team_id is not None
+                }
+                gruppen_groessen[row["gruppe"]] = len(teams)
+        fertige = [row["gruppe"] for row in gruppen_rows if not row["offen"]]
+        if not fertige:
+            return False
+        tabellen = {gruppe: calculate_group_table(competition_id, gruppe) for gruppe in fertige}
+        slots_je_gruppe = {}
+        for slot in ziel_slots:
+            slots_je_gruppe.setdefault(slot["gruppe"] or "", []).append(slot)
+        besetzung = platzierungsrunde_teilbesetzung(gruppen_groessen, tabellen, slots_je_gruppe)
+        if not besetzung:
+            return False
+        bisher = {slot["id"]: slot for slot in ziel_slots}
+        geaendert = False
+        with get_conn() as conn:
+            for slot_id, team_a_id, team_b_id, note in besetzung:
+                alt = bisher[slot_id]
+                if (alt["team_a_id"], alt["team_b_id"], alt["note"]) == (team_a_id, team_b_id, note):
+                    continue
+                conn.execute("""
+                    UPDATE slots SET team_a_id = ?, team_b_id = ?, note = ?
+                    WHERE id = ? AND status = 'geplant'
+                """, (team_a_id, team_b_id, note, slot_id))
+                geaendert = True
+            conn.commit()
+        return geaendert
+
+    def _jahrgangsfinals_besetzen(event_id) -> bool:
+        """Jahrgangsfinale (Sieger J7 gegen Sieger J8) der Veranstaltung
+        besetzen, sobald beide Sieger feststehen - nur solange das Finale noch
+        nicht laeuft. Steht ein Sieger noch nicht fest, bleibt alles, wie es ist."""
+        if event_id is None:
+            return False
+        geaendert = False
+        with get_conn() as conn:
+            finals = conn.execute("""
+                SELECT id FROM competitions
+                WHERE event_id = ? AND final_source_ids IS NOT NULL AND final_source_ids != ''
+            """, (event_id,)).fetchall()
+            for final in finals:
+                vorher = conn.execute("""
+                    SELECT id, team_a_id, team_b_id, status FROM slots
+                    WHERE competition_id = ? AND slot_typ = 'Spiel' AND phase = 'Finale'
+                    ORDER BY startzeit, id LIMIT 1
+                """, (final["id"],)).fetchone()
+                if vorher is None or vorher["status"] != "geplant":
+                    continue
+                conn.execute("BEGIN IMMEDIATE")
+                messages = fill_jahrgangsfinale(
+                    conn, final["id"], calculate_table,
+                    calculate_event_overall_ranking=calculate_event_overall_ranking,
+                )
+                if messages:
+                    conn.rollback()
+                    continue
+                conn.commit()
+                nachher = conn.execute(
+                    "SELECT team_a_id, team_b_id FROM slots WHERE id = ?", (vorher["id"],)
+                ).fetchone()
+                if (nachher["team_a_id"], nachher["team_b_id"]) != (vorher["team_a_id"], vorher["team_b_id"]):
+                    geaendert = True
+        return geaendert
+
+    def folgephasen_automatisch_besetzen(competition_id: int, request: Request = None) -> bool:
+        """Nach einem beendeten (oder korrigierten) Spiel: die naechste Phase
+        dieses Wettbewerbs (Platzierungsrunde, Halbfinale, Finale, naechste
+        KO-Runde) und Jahrgangsfinals der Veranstaltung automatisch besetzen.
+        Nutzt dieselben Wege wie die Besetzen-Knoepfe; bereits gespielte
+        Folgespiele werden nie ueberschrieben (confirm_overwrite = "0").
+        Gibt True zurueck, wenn eine Phase neu besetzt wurde."""
+        with get_conn() as conn:
+            competition = conn.execute(
+                "SELECT * FROM competitions WHERE id = ?", (competition_id,)
+            ).fetchone()
+        if competition is None:
+            return False
+        besetzt = False
+        ist_jahrgangsfinale = bool(parse_final_source_ids(competition["final_source_ids"]))
+        if not ist_jahrgangsfinale:
+            aktion = get_next_phase_action(competition)
+            ziel = aktion["action"].rsplit("/", 1)[-1] if aktion else ""
+            routen = {
+                "generate-platzierungsrunde": generate_platzierungsrunde,
+                "generate-platzierungsfinale": generate_platzierungsfinale,
+                "generate-semifinals": generate_semifinals,
+                "generate-finals": generate_finals,
+                "generate-finals-from-table": generate_finals_from_table,
+            }
+            if ziel == "advance-ko-round":
+                advance_ko_rounds(competition_id)
+                besetzt = True
+            elif ziel in routen:
+                antwort = routen[ziel](competition_id, request, "", "0")
+                ziel_url = antwort.headers.get("location", "")
+                besetzt = "ko_error=" not in ziel_url and "overwrite_warning=" not in ziel_url
+            elif has_platzierungsrunde_slots(competition_id) and not group_phase_finished(competition_id):
+                besetzt = _platzierungsrunde_teilweise_besetzen(competition_id)
+        if _jahrgangsfinals_besetzen(competition["event_id"]):
+            besetzt = True
+        return besetzt
+
+    router.folgephasen_automatisch_besetzen = folgephasen_automatisch_besetzen
 
     return router
