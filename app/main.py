@@ -80,7 +80,11 @@ from app.services.ranking_points_service import assign_points_by_placement_group
 from app.services.change_log_service import insert_change_log_entry
 from app.services.schedule_generator_service import (
     KO_DECISIVE_PHASES,
+    KREUZRUNDE,
     PLATZIERUNGSRUNDE,
+    gesamttabelle_endspiele,
+    has_kreuzrunde_slots,
+    kreuzrunde_finished,
     platzierungs_endspiele,
     platzierungsgruppe_start,
     get_already_played_ko_targets,
@@ -597,7 +601,13 @@ def collect_tabellen_view_data(
                     placement_points=get_competition_placement_points(competition, len(teams)),
                 )
             else:
-                rows = calculate_table(competition["id"])
+                # Modus mit Kreuzrunde: Kennzahlen der Gesamttabelle (Vorrunde +
+                # Kreuzrunde), aus der die Endspiele besetzt werden.
+                rows = (
+                    calculate_gesamttabelle(competition["id"])
+                    if has_kreuzrunde_slots(competition["id"])
+                    else calculate_table(competition["id"])
+                )
                 for index, row in enumerate(rows, start=1):
                     row.setdefault("placement", index)
                 rows = apply_ko_bracket_placements(rows, competition["id"])
@@ -1441,12 +1451,14 @@ def include_teams_with_existing_sixkampf_results(conn, competition_id: int, team
     return list(teams) + list(extra_teams)
 
 
-def calculate_table(competition_id: int, phase: Optional[str] = None):
+def calculate_table(competition_id: int, phase: Optional[str] = None, phases=None):
     """phase=None wertet alle beendeten Spiele des Wettbewerbs; ein
     konkreter Wert (z.B. "Gruppenphase") beschraenkt die Tabelle auf diese
     Phase - genutzt von generate_finals_from_table, damit ein bereits
     gespieltes und dort ueberschriebenes Finale/Spiel um Platz 3 nicht in die
-    fuer die Neubesetzung herangezogene Rangfolge zurueckfliesst."""
+    fuer die Neubesetzung herangezogene Rangfolge zurueckfliesst. phases
+    (Tupel) beschraenkt auf mehrere Phasen, z. B. die Gesamttabelle aus
+    Vorrunde + Kreuzrunde (calculate_gesamttabelle)."""
     with get_conn() as conn:
         competition = conn.execute(
             "SELECT * FROM competitions WHERE id = ?",
@@ -1458,8 +1470,12 @@ def calculate_table(competition_id: int, phase: Optional[str] = None):
 
         teams = get_teams_for_competition(conn, competition_id, competition["jahrgang"])
 
-        phase_clause = " AND phase = ?" if phase is not None else ""
-        params = (competition_id, phase) if phase is not None else (competition_id,)
+        if phases:
+            phase_clause = f" AND phase IN ({', '.join('?' for _ in phases)})"
+            params = (competition_id, *phases)
+        else:
+            phase_clause = " AND phase = ?" if phase is not None else ""
+            params = (competition_id, phase) if phase is not None else (competition_id,)
         slots = conn.execute(f"""
             SELECT slots.*, ta.name AS team_a, tb.name AS team_b
             FROM slots
@@ -1536,6 +1552,32 @@ def calculate_table(competition_id: int, phase: Optional[str] = None):
     return sort_table_rows(rows, slots, competition)
 
 
+def calculate_gesamttabelle(competition_id: int):
+    """Gesamttabelle des Modus "Vorrunde mit Kreuzrunde und Gesamtwertung":
+    alle Spiele aus Vorrunde und Kreuzrunde aller Teams, Gleichstand wie in
+    jeder Tabelle (direkter Vergleich, Differenz, Ballpunkte, Los)."""
+    return calculate_table(competition_id, phases=("Gruppenphase", KREUZRUNDE))
+
+
+def kreuzrunde_plaetze(competition_id: int):
+    """{team_id: platz} im Modus mit Kreuzrunde, sobald die Kreuzrunde
+    beendet ist (sonst None): Reihenfolge der Gesamttabelle, danach
+    entscheiden die Endspiele (Finale, Spiel um Platz 3, 5, 7): der Sieger
+    bekommt den besseren der beiden Plaetze."""
+    if not has_kreuzrunde_slots(competition_id) or not kreuzrunde_finished(competition_id):
+        return None
+    tabelle = calculate_gesamttabelle(competition_id)
+    plaetze = {row["team_id"]: index for index, row in enumerate(tabelle, start=1)}
+    for slot in gesamttabelle_endspiele(competition_id):
+        if not _ko_slot_complete(slot):
+            continue
+        sieger, verlierer = get_winner_loser(slot)
+        if sieger in plaetze and verlierer in plaetze:
+            oben, unten = sorted((plaetze[sieger], plaetze[verlierer]))
+            plaetze[sieger], plaetze[verlierer] = oben, unten
+    return plaetze
+
+
 def _ko_slot_complete(slot):
     return (
         slot is not None
@@ -1575,7 +1617,17 @@ def platzierungsrunde_plaetze(competition_id: int):
     """{team_id: platz} aus der Platzierungsrunde, sobald alle ihre Spiele
     besetzt sind (sonst None): Gruppe "Plätze 1–3" vergibt 1 bis 3 nach ihrer
     eigenen Tabelle, "Plätze 4–6" 4 bis 6 usw. Teams ohne beendetes Spiel
-    stehen in ihrer Gruppe hinten."""
+    stehen in ihrer Gruppe hinten.
+
+    Im Modus mit Kreuzrunde kommen die Plaetze stattdessen aus Gesamttabelle
+    und Endspielen (kreuzrunde_plaetze)."""
+    with get_conn() as conn:
+        mit_kreuzrunde = conn.execute("""
+            SELECT id FROM slots
+            WHERE competition_id = ? AND slot_typ = 'Spiel' AND phase = ? LIMIT 1
+        """, (competition_id, KREUZRUNDE)).fetchall()
+    if mit_kreuzrunde:
+        return kreuzrunde_plaetze(competition_id)
     with get_conn() as conn:
         slots = conn.execute("""
             SELECT gruppe, team_a_id, team_b_id FROM slots
@@ -3360,7 +3412,11 @@ def save_slot(
     automatisch_besetzt = False
     if (just_completed or (is_correction and not correction_blocked)) and slot["slot_typ"] == "Spiel":
         automatisch_besetzt = folgephasen_automatisch_besetzen(slot["competition_id"], request)
-    if just_completed and not automatisch_besetzt:
+    if just_completed and not automatisch_besetzt and has_kreuzrunde_slots(slot["competition_id"]):
+        # Modus mit Kreuzrunde: Besetzen nur automatisch bzw. per
+        # Besetzen-Knopf (get_next_phase_action), kein Halbfinale-Hinweis.
+        pass
+    elif just_completed and not automatisch_besetzt:
         if slot["phase"] == "Gruppenphase" and group_phase_finished(slot["competition_id"]):
             if has_platzierungsrunde_slots(slot["competition_id"]):
                 phase_ready = PLATZIERUNGSRUNDE

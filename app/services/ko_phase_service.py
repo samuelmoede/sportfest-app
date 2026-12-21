@@ -9,9 +9,13 @@ Turniermodus "Reine KO-Runde" braucht (ko_runde importiert seinerseits
 schedule_generator_service)."""
 from app.database import get_conn
 from app.services.schedule_generator_service import (
+    KREUZRUNDE,
     PLATZIERUNGSRUNDE,
+    gesamttabelle_endspiele,
     group_phase_finished,
+    has_kreuzrunde_slots,
     has_platzierungsrunde_slots,
+    kreuzrunde_finished,
     has_semifinal_slots,
     platzierungs_endspiele,
     semifinals_finished,
@@ -45,6 +49,14 @@ KO_ERROR_MESSAGES = {
     "platzierung_offen": (
         "Das Finale konnte nicht besetzt werden: Die Platzierungsrunde ist "
         "noch nicht vollständig beendet."
+    ),
+    "kreuzrunde_gruppen": (
+        "Die Kreuzrunde konnte nicht besetzt werden: Es braucht drei "
+        "Vorrundengruppen mit je drei Teams und Ergebnissen."
+    ),
+    "kreuzrunde_offen": (
+        "Die Endspiele konnten nicht besetzt werden: Vorrunde und Kreuzrunde "
+        "sind noch nicht vollständig beendet."
     ),
     "tabelle_zu_klein": (
         "Das Finale konnte nicht besetzt werden: Die Tabelle der Vorrunde "
@@ -97,6 +109,26 @@ def get_next_phase_action(competition):
     if mode == "punkterunde" and not (
         competition["punkterunde_grosses_finale"] or competition["punkterunde_kleines_finale"]
     ):
+        return None
+
+    if has_kreuzrunde_slots(competition_id):
+        if kreuzrunde_finished(competition_id):
+            endspiele = gesamttabelle_endspiele(competition_id)
+            if not endspiele or any(slot["status"] != "geplant" for slot in endspiele):
+                return None
+            return {
+                "label": "Endspiele besetzen",
+                "action": f"/competition/{competition_id}/generate-kreuzrunde-endspiele",
+                "hint": "Spiele um Platz 3, 5, 7 und Finale aus der Gesamttabelle (neu) besetzen.",
+            }
+        if group_phase_finished(competition_id) and not _phase_started(
+            competition_id, (KREUZRUNDE,)
+        ):
+            return {
+                "label": "Kreuzrunde besetzen",
+                "action": f"/competition/{competition_id}/generate-kreuzrunde",
+                "hint": "Gruppenerste, -zweite und -dritte in die Kreuzrunde (neu) eintragen.",
+            }
         return None
 
     if has_platzierungsrunde_slots(competition_id):
@@ -154,7 +186,7 @@ def get_next_phase_action(competition):
     return None
 
 
-UEBERSCHREIBEN_PHASEN = ("Halbfinale", "Finale", PLATZIERUNGSRUNDE)
+UEBERSCHREIBEN_PHASEN = ("Halbfinale", "Finale", PLATZIERUNGSRUNDE, KREUZRUNDE)
 
 
 def ueberschreiben_aktion(competition_id: int, phase: str) -> str:
@@ -164,6 +196,10 @@ def ueberschreiben_aktion(competition_id: int, phase: str) -> str:
         return f"/competition/{competition_id}/generate-semifinals"
     if phase == PLATZIERUNGSRUNDE:
         return f"/competition/{competition_id}/generate-platzierungsrunde"
+    if phase == KREUZRUNDE:
+        return f"/competition/{competition_id}/generate-kreuzrunde"
+    if has_kreuzrunde_slots(competition_id):
+        return f"/competition/{competition_id}/generate-kreuzrunde-endspiele"
     if has_platzierungsrunde_slots(competition_id):
         return f"/competition/{competition_id}/generate-platzierungsfinale"
     if has_semifinal_slots(competition_id):

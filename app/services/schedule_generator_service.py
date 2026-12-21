@@ -482,6 +482,160 @@ def platzierungsgruppe_start(name):
         return None
 
 
+# ---------------------------------------------------------------------------
+# Modus "Vorrunde mit Kreuzrunde und Gesamtwertung" (GOST, 9 Klassen)
+# ---------------------------------------------------------------------------
+# Vorrunde je Jahrgang (Gruppen A/B/C a 3), danach Kreuzrunde: die
+# Gruppenersten, -zweiten und -dritten spielen jahrgangsuebergreifend je
+# zweimal gegeneinander. Danach zaehlt eine Gesamttabelle ueber alle Spiele
+# aus Vorrunde und Kreuzrunde (alle 9 Klassen); daraus Spiele um Platz 3, 5,
+# 7 (parallel) und zum Schluss allein das Finale 1. gegen 2.
+
+KREUZRUNDE = "Kreuzrunde"
+GESAMTTABELLE_GRUPPE = "Gesamttabelle"
+# slots.gruppe der Kreuzrunde: welche Vorrundenplaetze sich dort treffen.
+KREUZRUNDE_GRUPPEN = ("Gruppenerste", "Gruppenzweite", "Gruppendritte")
+# Paare von Vorrundengruppen (Indizes A=0, B=1, C=2) - Runde r, Rang k
+# spielt _KREUZ_PAARE[(r + k) % 3]: R1 A1-B1, B2-C2, C3-A3; R2 B1-C1,
+# C2-A2, A3-B3; R3 C1-A1, A2-B2, B3-C3.
+_KREUZ_PAARE = ((0, 1), (1, 2), (2, 0))
+
+
+def kreuzrunde_moeglich(gruppen_groessen):
+    """Genau drei Vorrundengruppen mit je drei Teams ({gruppe: anzahl})."""
+    return len(gruppen_groessen) == 3 and set(gruppen_groessen.values()) == {3}
+
+
+def kreuzrunde_reihenfolge():
+    """[(runde, rang, i, j)] - i/j Indizes der Vorrundengruppen (sortiert),
+    rang 0 = Gruppenerste. Dieselbe Reihenfolge beim Anlegen der Platzhalter
+    und beim Besetzen (je Kreuzrunden-Gruppe nach Startzeit)."""
+    return [
+        (runde, rang, *_KREUZ_PAARE[(runde + rang) % 3])
+        for runde in range(3)
+        for rang in range(3)
+    ]
+
+
+def kreuzrunde_platzhalter(gruppen_namen):
+    """Drei Runden Platzhalter der Kreuzrunde (je Runde ein Spiel je Rang).
+    gruppen_namen: die drei Vorrundengruppen (z. B. A, B, C)."""
+    namen = sorted(gruppen_namen)
+    if len(namen) != 3:
+        return []
+    runden = [[], [], []]
+    for runde, rang, i, j in kreuzrunde_reihenfolge():
+        runden[runde].append({
+            "team_a": None, "team_b": None, "phase": KREUZRUNDE,
+            "gruppe": KREUZRUNDE_GRUPPEN[rang],
+            "note": f"{rang + 1}. Gruppe {namen[i]} gegen {rang + 1}. Gruppe {namen[j]}",
+            "feld": None,
+        })
+    return runden
+
+
+def kreuzrunde_paarungen(tabellen, slots_je_gruppe):
+    """Besetzung der Kreuzrunde aus den drei Vorrundentabellen ({gruppe:
+    sortierte rows}); slots_je_gruppe: {"Gruppenerste": [slot, ...] nach
+    Startzeit, ...}. Gibt [(slot_id, team_a_id, team_b_id, notiz)] oder None,
+    wenn nicht drei vollstaendige 3er-Tabellen vorliegen."""
+    namen = sorted(tabellen)
+    if not kreuzrunde_moeglich({g: len(tabellen[g]) for g in namen}):
+        return None
+    ergebnis = []
+    for rang, kgruppe in enumerate(KREUZRUNDE_GRUPPEN):
+        paare = [(i, j) for _r, k, i, j in kreuzrunde_reihenfolge() if k == rang]
+        for slot, (i, j) in zip(slots_je_gruppe.get(kgruppe, []), paare):
+            team_i = tabellen[namen[i]][rang]
+            team_j = tabellen[namen[j]][rang]
+            note = (
+                f"{KREUZRUNDE}: {rang + 1}. Gruppe {namen[i]} ({team_i['team']}) gegen "
+                f"{rang + 1}. Gruppe {namen[j]} ({team_j['team']})"
+            )
+            ergebnis.append((slot["id"], team_i["team_id"], team_j["team_id"], note))
+    return ergebnis
+
+
+def gesamttabelle_endspiel_platz(phase):
+    """Bester Platz, um den ein Endspiel nach der Gesamttabelle geht
+    ("Finale" -> 1, "Spiel um Platz 5" -> 5), sonst None."""
+    if phase == "Finale":
+        return 1
+    if str(phase or "").startswith("Spiel um Platz "):
+        try:
+            return int(str(phase).rsplit(" ", 1)[1])
+        except ValueError:
+            return None
+    return None
+
+
+def gesamttabelle_endspiel_platzhalter(feld_anzahl, team_count=9):
+    """Endspiele nach der Gesamttabelle als Runden: zuerst parallel die
+    Spiele um Platz 3, 5, 7 (3. gegen 4. usw.), danach allein das Finale
+    1. gegen 2. Mit weniger Feldern wird die erste Runde aufgeteilt."""
+    def spiel(platz):
+        phase = "Finale" if platz == 1 else f"Spiel um Platz {platz}"
+        return {"team_a": None, "team_b": None, "phase": phase, "gruppe": GESAMTTABELLE_GRUPPE,
+                "note": f"{phase}: {platz}. gegen {platz + 1}. der Gesamttabelle", "feld": None}
+
+    platzierung = [spiel(platz) for platz in range(3, team_count, 2)]
+    felder = max(1, feld_anzahl)
+    runden = [platzierung[i:i + felder] for i in range(0, len(platzierung), felder)]
+    runden.append([spiel(1)])
+    return runden
+
+
+def gesamttabelle_endspiele(competition_id: int):
+    """Finale und Spiele um Platz 3, 5, 7 nach der Gesamttabelle
+    (erkennbar an slots.gruppe = "Gesamttabelle")."""
+    with get_conn() as conn:
+        rows = conn.execute("""
+            SELECT * FROM slots
+            WHERE competition_id = ? AND slot_typ = 'Spiel' AND gruppe = ?
+              AND (phase = 'Finale' OR phase LIKE 'Spiel um Platz %')
+            ORDER BY startzeit, court_id, id
+        """, (competition_id, GESAMTTABELLE_GRUPPE)).fetchall()
+    return [row for row in rows if gesamttabelle_endspiel_platz(row["phase"]) is not None]
+
+
+def gesamttabelle_endspiel_paarungen(tabelle, endspiele):
+    """Besetzung der Endspiele aus der Gesamttabelle (sortierte rows):
+    Spiel um Platz p = p. gegen (p+1). Gibt [(slot_id, a, b, notiz)] oder
+    None, wenn die Tabelle zu klein ist."""
+    ergebnis = []
+    for slot in endspiele:
+        platz = gesamttabelle_endspiel_platz(slot["phase"])
+        if platz is None or len(tabelle) < platz + 1:
+            return None
+        oben, unten = tabelle[platz - 1], tabelle[platz]
+        ergebnis.append((
+            slot["id"], oben["team_id"], unten["team_id"],
+            f"{slot['phase']}: {platz}. ({oben['team']}) gegen {platz + 1}. ({unten['team']}) "
+            f"der Gesamttabelle",
+        ))
+    return ergebnis
+
+
+def has_kreuzrunde_slots(competition_id: int) -> bool:
+    with get_conn() as conn:
+        row = conn.execute("""
+            SELECT COUNT(*) AS n FROM slots
+            WHERE competition_id = ? AND slot_typ = 'Spiel' AND phase = ?
+        """, (competition_id, KREUZRUNDE)).fetchone()
+    return row["n"] > 0
+
+
+def kreuzrunde_finished(competition_id: int) -> bool:
+    with get_conn() as conn:
+        row = conn.execute("""
+            SELECT COUNT(*) AS n,
+                   SUM(CASE WHEN status = 'beendet' THEN 1 ELSE 0 END) AS fertig
+            FROM slots
+            WHERE competition_id = ? AND slot_typ = 'Spiel' AND phase = ?
+        """, (competition_id, KREUZRUNDE)).fetchone()
+    return row["n"] > 0 and row["n"] == row["fertig"]
+
+
 _PACKING_ATTEMPTS = 300
 
 
@@ -1174,6 +1328,8 @@ def get_already_played_ko_targets(competition_id: int, phase: str):
         target_phases = ("Halbfinale",)
     elif phase == PLATZIERUNGSRUNDE:
         target_phases = (PLATZIERUNGSRUNDE,)
+    elif phase == KREUZRUNDE:
+        target_phases = (KREUZRUNDE,)
     else:
         target_phases = ("Finale", "Spiel um Platz 3", "Kleines Finale", "Platzierung")
 
@@ -1224,10 +1380,11 @@ def get_next_phase_names(phase: str):
     Platzierungsrunde kommen Finale und Spiele um Platz 4, 7 ... (siehe
     next_phase_condition, die diese Namen per LIKE mit abdeckt)."""
     if phase == "Gruppenphase":
-        return ("Halbfinale", PLATZIERUNGSRUNDE) + _ENDSPIEL_PHASEN
+        return ("Halbfinale", PLATZIERUNGSRUNDE, KREUZRUNDE) + _ENDSPIEL_PHASEN
     if phase == "Halbfinale":
         return _ENDSPIEL_PHASEN
-    if phase == PLATZIERUNGSRUNDE:
+    if phase in (PLATZIERUNGSRUNDE, KREUZRUNDE):
+        # Nach der Kreuzrunde: Finale und Spiele um Platz 3, 5, 7 (LIKE).
         return ("Finale",)
     if phase in _KO_RUNDE_FOLGT:
         return (_KO_RUNDE_FOLGT[phase],)
@@ -1244,7 +1401,7 @@ def next_phase_condition(phase: str):
         return None
     placeholders = ", ".join("?" for _ in next_phases)
     clause = f"phase IN ({placeholders})"
-    if phase in ("Gruppenphase", PLATZIERUNGSRUNDE):
+    if phase in ("Gruppenphase", PLATZIERUNGSRUNDE, KREUZRUNDE):
         clause = f"({clause} OR phase LIKE 'Spiel um Platz %')"
     return clause, tuple(next_phases)
 
