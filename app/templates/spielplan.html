@@ -415,6 +415,56 @@ setInterval(updateScheduleTimers, 1000);
         return stand;
     }
 
+    // Nur Inhalte anpassen, nicht die ganze Ansicht: Bleibt der Aufbau
+    // gleich (dieselben Karten in derselben Reihenfolge), werden nur
+    // geänderte Spielkarten ersetzt. So bleiben waagerecht gescrollte
+    // Feldspalten (z. B. Feld 3 am Handy) und der Bildlauf stehen.
+    function aufbau(wurzel) {
+        return Array.from(wurzel.querySelectorAll('.slot-card'))
+            .map(karte => karte.dataset.slotId || 'pause')
+            .join(',');
+    }
+
+    function kartenInhalt(karte) {
+        const kopie = karte.cloneNode(true);
+        kopie.classList.remove('spielstand-neu');
+        // Die Laufzeit zählt im Browser weiter, sie ist keine Änderung.
+        kopie.querySelectorAll('.slot-duration').forEach(el => {
+            el.textContent = '';
+            el.className = 'slot-duration';
+        });
+        return kopie.outerHTML;
+    }
+
+    function scrollStellen() {
+        return Array.from(bereich.querySelectorAll('.schedule-board, .table-scroll'))
+            .map(el => [el.scrollLeft, el.scrollTop]);
+    }
+
+    function uebernehmen(neu) {
+        if (aufbau(bereich) === aufbau(neu)) {
+            const alte = bereich.querySelectorAll('.slot-card');
+            neu.querySelectorAll('.slot-card').forEach((karte, index) => {
+                const alt = alte[index];
+                if (alt && kartenInhalt(alt) !== kartenInhalt(karte)) {
+                    alt.replaceWith(document.importNode(karte, true));
+                }
+            });
+            return;
+        }
+        // Neuer Aufbau (Spiele dazu/weg): alles tauschen, Scrollstand halten.
+        const stellen = scrollStellen();
+        const seite = [window.scrollX, window.scrollY];
+        bereich.innerHTML = neu.innerHTML;
+        bereich.querySelectorAll('.schedule-board, .table-scroll').forEach((el, index) => {
+            if (stellen[index]) {
+                el.scrollLeft = stellen[index][0];
+                el.scrollTop = stellen[index][1];
+            }
+        });
+        window.scrollTo(seite[0], seite[1]);
+    }
+
     function uhrzeit() {
         return new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     }
@@ -428,7 +478,7 @@ setInterval(updateScheduleTimers, 1000);
                 const neu = new DOMParser().parseFromString(html, 'text/html').getElementById('spielplan-live');
                 if (!neu) throw new Error('kein Spielplan');
                 const vorher = kartenStand(bereich);
-                bereich.innerHTML = neu.innerHTML;
+                uebernehmen(neu);
                 const nachher = kartenStand(bereich);
                 Object.keys(nachher).forEach(id => {
                     if (id in vorher && vorher[id] !== nachher[id]) {
@@ -451,6 +501,7 @@ setInterval(updateScheduleTimers, 1000);
             .finally(() => { laeuft = false; });
     }
 
+    window.spielplanLiveAktualisieren = aktualisieren;  // für Browsertests
     setInterval(aktualisieren, sekunden * 1000);
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) aktualisieren();
