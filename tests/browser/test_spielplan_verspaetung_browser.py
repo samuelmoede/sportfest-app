@@ -27,8 +27,10 @@ def verspaetung_event(live_server_url):
     beendet = jetzt.strftime("%Y-%m-%d %H:%M:%S")
     with database.get_conn() as conn:
         event_id = conn.execute(
-            "INSERT INTO events (name, event_date, status) VALUES ('Verspätung Spielplan', ?, 'aktiv')",
-            (jetzt.date().isoformat(),),
+            # Datum in der Zukunft: eine Veranstaltung "heute" würde das
+            # Dashboard der anderen Browser-Tests (gleiche Test-DB) verändern.
+            "INSERT INTO events (name, event_date, status) VALUES ('Verspätung Spielplan', ?, 'geplant')",
+            ((jetzt.date() + datetime.timedelta(days=30)).isoformat(),),
         ).lastrowid
         competition_id = conn.execute(
             """
