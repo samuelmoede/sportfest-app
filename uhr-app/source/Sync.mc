@@ -72,8 +72,9 @@ class Sync {
 
     // ------------------------------------------------------------ Eintragen
 
-    // typ: "start", "stand", "beenden", "verwerfen"
-    function neu(typ, slotId, a, b) {
+    // typ: "start", "stand", "beenden", "verwerfen", "zuruecksetzen"
+    // siegart: nur beim Beenden im Zweifelderball ("strohpuppe"/"spieler")
+    function neu(typ, slotId, a, b, siegart) {
         var liste = schlange();
         var behalten = [];
         for (var i = 0; i < liste.size(); i++) {
@@ -84,12 +85,17 @@ class Sync {
                 continue;
             }
             // Verwerfen: ein noch nicht gesendeter Start muss gar nicht raus.
-            if (gleich && typ.equals("verwerfen") && eintrag["t"].equals("start")) {
+            var zurueck = typ.equals("verwerfen") || typ.equals("zuruecksetzen");
+            if (gleich && zurueck && eintrag["t"].equals("start")) {
                 continue;
             }
             behalten.add(eintrag);
         }
-        behalten.add({"t" => typ, "s" => slotId, "a" => a, "b" => b, "z" => Daten.jetzt()});
+        var neuer = {"t" => typ, "s" => slotId, "a" => a, "b" => b, "z" => Daten.jetzt()};
+        if (siegart != null) {
+            neuer.put("sa", siegart);
+        }
+        behalten.add(neuer);
         speichere(behalten);
         verarbeite();
     }
@@ -123,6 +129,9 @@ class Sync {
             daten.put("b", eintrag["b"]);
             daten.put("basis_a", basis == null || basis[0] == null ? "" : basis[0]);
             daten.put("basis_b", basis == null || basis[1] == null ? "" : basis[1]);
+            if (eintrag.hasKey("sa")) {
+                daten.put("siegart", eintrag["sa"]);
+            }
         }
         unterwegs = true;
         Netz.sende(pfad, daten, method(:beiAntwort));
@@ -196,6 +205,15 @@ class Sync {
                 zeige("Spiel war schon beendet");
             } else if (!ergebnis.equals("ok")) {
                 zeige("Start: " + ergebnis);
+            }
+        } else if (typ.equals("zuruecksetzen")) {
+            entferneErsten();
+            if (ergebnis.equals("ok")) {
+                Daten.setzeBasis(eintrag["s"], null, null);
+            } else if (ergebnis.equals("beendet")) {
+                zeige("Spiel war schon beendet");
+            } else {
+                zeige("Zurücksetzen: " + ergebnis);
             }
         } else {
             entferneErsten();

@@ -39,6 +39,11 @@ module Signale {
         ton(Attention.TONE_ALERT_HI);
     }
 
+    // Punkt gezaehlt: ganz kurz, damit man nicht hinsehen muss.
+    function tipp() {
+        vibriere([50, 40]);
+    }
+
     // 5-4-3-2-1
     function countdown() {
         vibriere([100, 150]);

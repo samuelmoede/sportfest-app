@@ -136,6 +136,7 @@ from app.services.session_secret_service import load_or_create_session_secret
 from app.services import push_service
 from app.services import signal_einstellungen_service
 from app.services import uhr_service
+from app.services import siegart_service
 from app.services.users_service import (
     SESSION_MAX_AGE_SECONDS,
     end_user_session,
@@ -211,7 +212,7 @@ ACTION_ACCESS_RULES = (
     ),
     (
         re.compile(
-            r"^/slot/[^/]+/(?:start|finish|unstart|save|zwischenstand|reactivate|clear-result|undo-correction)$"
+            r"^/slot/[^/]+/(?:start|finish|unstart|save|zwischenstand|siegart|reactivate|clear-result|undo-correction)$"
         ),
         "referee",
     ),
@@ -435,6 +436,8 @@ def get_signal_einstellungen(request: Request):
 
 
 templates.env.globals["benutzer_id"] = benutzer_id
+templates.env.globals["ist_zweifelderball"] = siegart_service.ist_zweifelderball
+templates.env.globals["siegart_label"] = siegart_service.label
 templates.env.globals["get_signal_einstellungen"] = get_signal_einstellungen
 templates.env.globals["is_logged_in"] = is_logged_in
 templates.env.globals["can_access_role"] = can_access_role
@@ -1388,12 +1391,29 @@ def sort_table_rows(rows, slots, competition):
         while j + 1 < len(rows) and rows[j + 1]["pkt"] == rows[i]["pkt"]:
             j += 1
 
-        if j > i and tiebreak_order:
-            rows[i:j + 1] = resolve_with_order(
-                rows[i:j + 1], slots, competition, tiebreak_order, _mini_league_stats
-            )
-        elif j > i:
-            rows[i:j + 1] = _resolve_points_tied_group(rows[i:j + 1], slots, competition)
+        if j > i:
+            # Zweifelderball: mehr Siege nach Strohpuppe zuerst, danach die
+            # uebrigen Regeln je Untergruppe (siehe siegart_service).
+            if siegart_service.ist_zweifelderball(competition):
+                untergruppen = siegart_service.teile_nach_strohpuppe(rows[i:j + 1], slots)
+            else:
+                untergruppen = [rows[i:j + 1]]
+            sortiert = []
+            for gruppe in untergruppen:
+                if len(gruppe) < 2:
+                    gruppe[0]["tie_note"] = None
+                elif tiebreak_order:
+                    gruppe = resolve_with_order(
+                        gruppe, slots, competition, tiebreak_order, _mini_league_stats
+                    )
+                else:
+                    gruppe = _resolve_points_tied_group(gruppe, slots, competition)
+                sortiert.extend(gruppe)
+            if len(untergruppen) > 1:
+                for row in sortiert:
+                    if row.get("tie_note") is None:
+                        row["tie_note"] = siegart_service.TIE_NOTE
+            rows[i:j + 1] = sortiert
         else:
             rows[i]["tie_note"] = None
 
@@ -3636,6 +3656,48 @@ def save_slot_zwischenstand(
     return JSONResponse(ergebnis, status_code=http_status, headers={"Cache-Control": "no-store"})
 
 
+@app.post("/slot/{slot_id}/siegart")
+def save_slot_siegart(slot_id: int, request: Request, siegart: str = Form("")):
+    """Zweifelderball: Sieg durch Strohpuppe oder Spieleranzahl (JSON-Antwort,
+    Raster und Feldansicht speichern beim Antippen). Bei einem beendeten Spiel
+    ist das eine Korrektur: gesperrt, sobald die naechste Phase laeuft, und
+    eine schon besetzte Folgephase wird wie bei Ergebnis-Korrekturen neu
+    besetzt (die Siegart kann die Tabelle aendern)."""
+    kein_cache = {"Cache-Control": "no-store"}
+    try:
+        neu = siegart_service.normalisiere(siegart)
+    except ValueError:
+        return JSONResponse({"ok": False, "fehler": "ungueltig"}, status_code=400, headers=kein_cache)
+    with get_conn() as conn:
+        slot = conn.execute(
+            "SELECT competition_id, status, phase, slot_typ, sieg_art FROM slots WHERE id = ?",
+            (slot_id,),
+        ).fetchone()
+        if slot is None:
+            return JSONResponse({"ok": False, "fehler": "nicht_gefunden"}, status_code=404, headers=kein_cache)
+        korrektur = slot["status"] == "beendet" and slot["sieg_art"] != neu
+        if korrektur and is_next_phase_started(slot["competition_id"], slot["phase"]):
+            return JSONResponse({"ok": False, "fehler": "gesperrt"}, status_code=409, headers=kein_cache)
+        if slot["sieg_art"] != neu:
+            siegart_service.setze_siegart(conn, slot_id, neu)
+            record_change(
+                conn,
+                request=request,
+                action="Siegart geändert",
+                entity_type="slot_siegart",
+                entity_id=slot_id,
+                competition_id=slot["competition_id"],
+                old_value=siegart_service.label(slot["sieg_art"]) or "–",
+                new_value=siegart_service.label(neu) or "–",
+            )
+            if korrektur:
+                _folgephase_besetzung_zuruecksetzen(conn, request, slot["competition_id"], slot["phase"])
+        conn.commit()
+    if korrektur and slot["slot_typ"] == "Spiel":
+        folgephasen_automatisch_besetzen(slot["competition_id"], request)
+    return JSONResponse({"ok": True, "siegart": neu, "label": siegart_service.label(neu)}, headers=kein_cache)
+
+
 @app.post("/slot/{slot_id}/reactivate")
 def reactivate_slot(slot_id: int, request: Request, results_return_to: str = Form("")):
     correction_blocked = False
@@ -3693,6 +3755,7 @@ def clear_slot_result(
                 UPDATE slots
                 SET score_a = NULL,
                     score_b = NULL,
+                    sieg_art = NULL,
                     status = 'geplant',
                     started_at = NULL
                 WHERE id = ?
