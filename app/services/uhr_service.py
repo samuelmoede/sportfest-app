@@ -23,7 +23,7 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta
 
-from app.services import zwischenstand_service
+from app.services import siegart_service, zwischenstand_service
 
 CODE_GUELTIG_MINUTEN = 10
 MAX_OFFENE_KOPPLUNGEN = 50
@@ -231,6 +231,20 @@ def spiel_json(slot, jetzt):
         "dauer": slot.get("planned_duration_seconds"),
         "vergangen": vergangen_sekunden(slot, jetzt),
         "gestoppt": bool(slot.get("timer_stopped_at")),
+        # Zweifelderball: Uhr fragt beim Beenden "Strohpuppe / Spieleranzahl".
+        "zf": siegart_service.ist_zweifelderball(slot.get("sportart")),
+        "sart": slot.get("sieg_art"),
+    }
+
+
+def kurz_json(slot):
+    """Kommendes Spiel fuer die Seite "Als Nächstes" der Uhr."""
+    return {
+        "id": slot["id"],
+        "zeit": slot.get("startzeit"),
+        "a": slot.get("team_a") or "offen",
+        "b": slot.get("team_b") or "offen",
+        "wb": slot.get("competition_name") or "",
     }
 
 
@@ -250,21 +264,21 @@ def felder_json(ansichten):
     return felder
 
 
-def feld_json(ansicht, jetzt):
-    """Aktuelles (laufendes oder als naechstes dranes) Spiel eines Feldes und
-    das danach."""
+def feld_json(ansicht, jetzt, anzahl_naechste=4):
+    """Aktuelles (laufendes oder als naechstes dranes) Spiel eines Feldes,
+    das danach und die naechsten Paarungen (Seite "Als Nächstes")."""
     if ansicht["laufend"]:
         spiel = ansicht["laufend"][0]
-        danach = ansicht["geplant"][0] if ansicht["geplant"] else None
     else:
         spiel = ansicht["dran"]
-        danach = ansicht["geplant"][0] if ansicht["geplant"] else None
+    kommende = ansicht["geplant"]
     feld = ansicht["feld"]
     return {
         "ergebnis": OK,
         "feld": {"id": feld["id"], "name": feld["name"]} if feld else None,
         "spiel": spiel_json(spiel, jetzt),
-        "danach": spiel_json(danach, jetzt),
+        "danach": spiel_json(kommende[0], jetzt) if kommende else None,
+        "naechste": [kurz_json(slot) for slot in kommende[:anzahl_naechste]],
     }
 
 
@@ -345,6 +359,12 @@ def beende_spiel(conn, slot_id, daten, jetzt, protokolliere=None):
         "UPDATE slots SET status = 'beendet', finished_at = ? WHERE id = ?",
         (jetzt.strftime(ZEITFORMAT), slot_id),
     )
+    siegart = daten.get("siegart")
+    if siegart:
+        try:
+            siegart_service.setze_siegart(conn, slot_id, siegart)
+        except ValueError:
+            pass
     stand = dict(stand)
     stand["status"] = "beendet"
     return stand
@@ -367,3 +387,27 @@ def verwerfe_start(conn, slot_id):
         (slot_id,),
     )
     return {"ergebnis": OK}
+
+
+def setze_zurueck(conn, slot_id, protokolliere=None):
+    """Spiel ganz zuruecksetzen: Uhr UND Ergebnis (samt Siegart) weg, das
+    Spiel ist wieder geplant. Beendete Spiele nicht - die korrigiert die
+    Turnierleitung in der App, weil davon Folgephasen abhaengen koennen.
+    Committet nicht."""
+    slot = _lies_slot(conn, slot_id)
+    if slot is None:
+        return {"ergebnis": zwischenstand_service.NICHT_GEFUNDEN}
+    if slot["status"] == "beendet":
+        return {"ergebnis": zwischenstand_service.BEENDET}
+    conn.execute(
+        """
+        UPDATE slots SET status = 'geplant', started_at = NULL, finished_at = NULL,
+               timer_stopped_at = NULL, score_a = NULL, score_b = NULL, sieg_art = NULL
+        WHERE id = ?
+        """,
+        (slot_id,),
+    )
+    alt = (slot["score_a"], slot["score_b"])
+    if protokolliere is not None and alt != (None, None):
+        protokolliere("Ergebnis gelöscht", slot, alt, (None, None))
+    return {"ergebnis": OK, "score_a": None, "score_b": None, "status": "geplant"}

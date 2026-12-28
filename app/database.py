@@ -60,6 +60,10 @@ def _migrate_signal_einstellungen(conn):
         conn.execute("ALTER TABLE slots ADD COLUMN started_by_user_id INTEGER")
     if "user_id" not in spalten("push_abos"):
         conn.execute("ALTER TABLE push_abos ADD COLUMN user_id INTEGER")
+    # Zweifelderball: Sieg durch Strohpuppe oder Spieleranzahl (siehe
+    # app/services/siegart_service.py).
+    if "sieg_art" not in spalten("slots"):
+        conn.execute("ALTER TABLE slots ADD COLUMN sieg_art TEXT")
     conn.commit()
 
 
@@ -278,6 +282,7 @@ def init_db(db_path=None):
             status TEXT NOT NULL DEFAULT 'geplant',
             note TEXT,
             timer_stopped_at TEXT,
+            sieg_art TEXT,
             FOREIGN KEY (competition_id) REFERENCES competitions(id),
             FOREIGN KEY (court_id) REFERENCES courts(id),
             FOREIGN KEY (team_a_id) REFERENCES teams(id),

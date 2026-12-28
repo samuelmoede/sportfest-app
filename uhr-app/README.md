@@ -11,22 +11,38 @@ Heimnetz (`http://192.168.178.20:8502`).
 
 ## Bedienung
 
+Ein Tastendruck je Punkt, ohne vorher ein Team zu wählen. Links steht
+Team A (blau), rechts Team B (orange); kleine Marken am Rand zeigen,
+welche Taste was macht.
+
 | Taste | Spiel noch nicht gestartet | Spiel läuft |
 | --- | --- | --- |
-| START (oben rechts) | Spiel starten | Team A / B wählen (gelb) |
-| HOCH | – | +1 Punkt für das gewählte Team |
-| RUNTER | – | −1 Punkt (Korrektur) |
-| HOCH lange drücken | Menü | Menü: Spiel beenden, Start verwerfen, Feld wechseln, Neu laden, Entkoppeln, App schließen |
+| START (oben rechts) | Spiel starten | Menü |
+| HOCH | Seite „Als Nächstes“ | +1 Punkt Team links (blau), kurze Vibration |
+| RUNTER | Seite „Als Nächstes“ | +1 Punkt Team rechts (orange), kurze Vibration |
+| HOCH lange drücken | Menü | Menü |
 | ZURÜCK | App schließen | Menü (damit die App nicht aus Versehen zugeht) |
 
+Menü bei laufendem Spiel: **Rückgängig** (letzter Punkt, z. B. „+1 6c“),
+**Spiel beenden**, **−1** je Team, **Als Nächstes**, **Spiel zurücksetzen**
+(Uhr und Ergebnis löschen, Spiel ist wieder „geplant“), **Nur Uhr
+zurücksetzen** (Stand bleibt), **Mehr** (Feld wechseln, Neu laden,
+Entkoppeln, App schließen). Beenden und Zurücksetzen fragen nach.
+
+- **Zweifelderball:** Beim Beenden mit einem Sieger fragt die Uhr „Sieg 6a:
+  Strohpuppe / Spieleranzahl“ und schickt die Siegart mit. In der App steht
+  sie im Raster und in der Feldansicht („Sieg durch Strohpuppe“) und kann
+  dort geändert werden. Bei Punktgleichstand in der Tabelle steht vorn, wer
+  mehr Spiele nach Strohpuppe gewonnen hat (`app/services/siegart_service.py`).
+- **Als Nächstes:** die nächsten Paarungen am Feld mit Uhrzeit (bis zu 4).
 - Restzeit kommt aus der Spielzeit des Wettbewerbs. Gelb in der letzten
   Minute, rot und mit `+` nach Ablauf. Die Uhr zählt weiter, beendet wird
   nur von Hand.
 - Signale: 1 Minute vor Schluss doppelt kurz (mit Licht und Ton), in den
   letzten 5 Sekunden jede Sekunde kurz, am Ende lang.
 - Punkte gehen 2 Sekunden nach dem letzten Tastendruck an die App.
-- Oben steht „sendet 2“ oder „offline 2“, solange etwas noch nicht
-  angekommen ist. Ohne Handy merkt sich die Uhr alles und sendet es alle
+- Oben neben dem Feldnamen zeigt ein Punkt den Sendestand: grün = alles
+  angekommen, orange = sendet (mit Anzahl), rot = ohne Verbindung. Ohne Handy merkt sich die Uhr alles und sendet es alle
   15 Sekunden erneut, auch nach einem Neustart der App.
 - Hat inzwischen jemand anderes (Handy, Laptop) einen anderen Stand
   eingetragen, fragt die Uhr: „3:1 behalten“ oder „Mit 2:2 überschreiben“.
@@ -85,7 +101,8 @@ der Garmin Connect App ändern.
 
 ## Aufbau
 
-- `source/SpielView.mc` – Spielansicht, Tasten, Restzeit und Signale
+- `source/SpielView.mc` – Spielansicht, Tasten, Menü, Restzeit und Signale
+- `source/NaechsteView.mc` – Seite „Als Nächstes“
 - `source/Sync.mc` – Warteschlange, Senden, Konfliktfragen
 - `source/Daten.mc` – gespeicherter Stand (Kopplung, Feld, Spiel, Basis)
 - `source/KopplungView.mc`, `source/FeldwahlView.mc` – Koppeln, Feld wählen

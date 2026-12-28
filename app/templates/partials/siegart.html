@@ -1,0 +1,103 @@
+{# Zweifelderball: Sieg durch Strohpuppe oder Spieleranzahl (siehe
+   app/services/siegart_service.py). Nur bei der Sportart Zweifelderball.
+   siegart_wahl(s): kleine Auswahl, speichert beim Antippen (/slot/<id>/siegart).
+   siegart_text(s): Anzeige hinter dem Ergebnis, z. B. " · Strohpuppe".
+   siegart_zeile(s): eigene kleine Zeile "Sieg durch Strohpuppe" (Handy).
+   siegart_skript(): Stil und Skript, einmal je Seite einbinden. #}
+{% macro siegart_wahl(s, gesperrt=false) %}
+{% if ist_zweifelderball(s.sportart) %}
+<fieldset class="siegart" data-siegart="{{ s.id }}" aria-label="Sieg durch"{% if gesperrt %} disabled{% endif %}>
+    <span class="siegart-titel" aria-hidden="true">Sieg durch</span>
+    {% for wert, text in (("strohpuppe", "Strohpuppe"), ("spieler", "Spieleranzahl")) %}
+    <label class="siegart-wahl">
+        <input type="radio" name="siegart-{{ s.id }}" value="{{ wert }}"{% if s.sieg_art == wert %} checked{% endif %}>
+        <span>{{ text }}</span>
+    </label>
+    {% endfor %}
+    <span class="siegart-status" role="status" aria-live="polite"></span>
+</fieldset>
+{% endif %}
+{% endmacro %}
+
+{% macro siegart_text(s) %}{% if ist_zweifelderball(s.sportart) and s.sieg_art %}<span class="siegart-text"> · {{ siegart_label(s.sieg_art) }}</span>{% endif %}{% endmacro %}
+
+{% macro siegart_zeile(s) %}{% if ist_zweifelderball(s.sportart) and s.sieg_art %}<p class="siegart-zeile">Sieg durch {{ siegart_label(s.sieg_art) }}</p>{% endif %}{% endmacro %}
+
+{% macro siegart_skript() %}
+<style>
+.siegart {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 8px 0 10px;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+}
+.siegart-titel {
+    margin-right: 2px;
+    font-size: 0.85rem;
+    color: var(--muted);
+}
+.siegart-wahl {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 36px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: 0.85rem;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.siegart-wahl input {
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+}
+.siegart-wahl:has(input:checked) {
+    border-color: var(--primary, #2563eb);
+    font-weight: 700;
+}
+.siegart[disabled] .siegart-wahl { opacity: 0.6; cursor: default; }
+.siegart-status { font-size: 0.8rem; color: var(--muted); }
+.siegart-zeile { margin: -8px 0 8px; font-size: 0.8rem; color: var(--muted); }
+.siegart-text { font-weight: 400; font-size: 0.85em; color: var(--muted); white-space: nowrap; }
+</style>
+<script>
+(function () {
+    if (window.__siegartAktiv) return;
+    window.__siegartAktiv = true;
+    // Ereignis am Dokument: Raster und Feldansicht tauschen Teile der Seite aus.
+    document.addEventListener('change', async (event) => {
+        const knopf = event.target.closest('[data-siegart] input[type="radio"]');
+        if (!knopf) return;
+        const feld = knopf.closest('[data-siegart]');
+        const status = feld.querySelector('.siegart-status');
+        const daten = new FormData();
+        daten.append('siegart', knopf.value);
+        status.textContent = 'Speichert …';
+        try {
+            const antwort = await fetch(`/slot/${feld.dataset.siegart}/siegart`, {
+                method: 'POST', body: daten, credentials: 'same-origin',
+            });
+            const inhalt = await antwort.json().catch(() => ({}));
+            if (antwort.ok) {
+                status.textContent = 'Gespeichert';
+            } else if (inhalt.fehler === 'gesperrt') {
+                status.textContent = 'Nicht mehr änderbar, die nächste Phase läuft';
+            } else {
+                status.textContent = 'Nicht gespeichert';
+            }
+        } catch (fehler) {
+            status.textContent = 'Keine Verbindung, nicht gespeichert';
+        }
+    });
+})();
+</script>
+{% endmacro %}

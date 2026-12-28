@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+{% from "partials/siegart.html" import siegart_wahl, siegart_text, siegart_skript %}
 {% if not is_sixkampf and result_columns %}
 {# Am Handy ist die Feldansicht die bessere Eingabe. Nur der Aufruf ohne
    Filter (Menue) wechselt dorthin; jeder Link mit Parametern, auch
@@ -681,7 +682,7 @@ document.querySelectorAll("[data-six-card]").forEach(card => {
                 {% endif %}
                 {% if s.status == "beendet" and s.correction_locked %}
                 <p class="correction-locked-note">
-                    <strong>{{ s.team_a or "?" }} {{ s.score_a }} : {{ s.score_b }} {{ s.team_b or "?" }}</strong>
+                    <strong>{{ s.team_a or "?" }} {{ s.score_a }} : {{ s.score_b }} {{ s.team_b or "?" }}</strong>{{ siegart_text(s) }}
                     &ndash; nicht mehr korrigierbar, da die nächste Phase bereits begonnen hat.
                 </p>
                 {% elif s.status == "beendet" %}
@@ -712,6 +713,7 @@ document.querySelectorAll("[data-six-card]").forEach(card => {
                         </div>
                     </div>
                 </div>
+                {{ siegart_wahl(s) }}
                 {% else %}
                 {# Kein Speichern-Knopf mehr: der Stand wird beim Tippen automatisch
                    zwischengespeichert (/slot/<id>/zwischenstand, nur der Stand,
@@ -745,6 +747,7 @@ document.querySelectorAll("[data-six-card]").forEach(card => {
                     <button class="primary" type="submit" form="result-form-{{ s.id }}" name="finish" value="1">Beenden</button>
                 </div>
                 </div>
+                {{ siegart_wahl(s) }}
                 {% endif %}
             </section>
             {% endfor %}
@@ -1907,5 +1910,6 @@ function initNurAktiveToggle() {
 initResultBoardHandlers();
 initNurAktiveToggle();
 </script>
+{{ siegart_skript() }}
 {% endblock %}
 
