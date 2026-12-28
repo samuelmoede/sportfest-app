@@ -325,6 +325,21 @@ def init_db(db_path=None):
             PRIMARY KEY (slot_id, started_at, phase)
         );
 
+        -- Gekoppelte Garmin-Uhren (Uhren-App fuer Schiris, siehe
+        -- app/services/uhr_service.py): Uhr zeigt einen Code, der Schiri
+        -- bestaetigt ihn auf /konto, danach meldet sich die Uhr per Token an.
+        CREATE TABLE IF NOT EXISTS uhr_kopplungen (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            code TEXT NOT NULL,
+            geheimnis_hash TEXT NOT NULL UNIQUE,
+            token_hash TEXT UNIQUE,
+            user_id INTEGER,
+            created_at TEXT NOT NULL,
+            bestaetigt_at TEXT,
+            zuletzt_at TEXT,
+            FOREIGN KEY (user_id) REFERENCES users(id)
+        );
+
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,
             value TEXT

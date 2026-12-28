@@ -1,0 +1,5 @@
+<properties>
+    <!-- Adresse der Sportfest-App. Die Uhr sendet ueber das Handy, Garmin
+         verlangt dafuer https. -->
+    <property id="serverUrl" type="string">https://sportfest.moede-digital.org</property>
+</properties>
