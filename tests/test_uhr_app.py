@@ -187,6 +187,31 @@ class SpielTests(_TempDb):
         slot = self._slot()
         self.assertEqual((slot["status"], slot["started_at"]), ("geplant", None))
 
+    def test_zuruecksetzen_mit_ergebnis(self):
+        with get_conn() as conn:
+            us.starte_spiel(conn, self.slot_id, self.schiri, JETZT)
+            us.speichere_stand(conn, self.slot_id, {"a": 2, "b": 1, "basis_a": "", "basis_b": ""})
+            conn.execute("UPDATE slots SET sieg_art = 'spieler' WHERE id = ?", (self.slot_id,))
+            protokoll = []
+            antwort = us.setze_zurueck(conn, self.slot_id, protokolliere=lambda *a: protokoll.append(a[0]))
+            self.assertEqual(antwort["ergebnis"], us.OK)
+            self.assertEqual(protokoll, ["Ergebnis gelöscht"])
+            conn.commit()
+        slot = self._slot()
+        self.assertEqual(
+            (slot["status"], slot["started_at"], slot["score_a"], slot["score_b"], slot["sieg_art"]),
+            ("geplant", None, None, None, None),
+        )
+        with get_conn() as conn:
+            conn.execute("UPDATE slots SET status = 'beendet' WHERE id = ?", (self.slot_id,))
+            self.assertEqual(us.setze_zurueck(conn, self.slot_id)["ergebnis"], zs.BEENDET)
+
+    def test_beenden_mit_siegart(self):
+        with get_conn() as conn:
+            us.beende_spiel(conn, self.slot_id, {"a": 3, "b": 1, "basis_a": "", "basis_b": "", "siegart": "strohpuppe"}, JETZT)
+            conn.commit()
+        self.assertEqual(self._slot()["sieg_art"], "strohpuppe")
+
     def test_spiel_json(self):
         slot = {
             "id": 5, "team_a": "9a", "team_b": None, "score_a": None, "score_b": None,
@@ -250,6 +275,9 @@ class RouteTests(_TempDb):
         self.assertEqual(feld["spiel"]["id"], self.slot_id)
         self.assertEqual(feld["spiel"]["dauer"], 480)
         self.assertEqual(feld["danach"]["id"], self.slot2_id)
+        self.assertEqual([s["id"] for s in feld["naechste"]], [self.slot2_id])
+        self.assertEqual(feld["naechste"][0]["zeit"], "09:15")
+        self.assertFalse(feld["spiel"]["zf"])
 
         self.assertEqual(uhr.post(f"/api/uhr/spiel/{self.slot_id}/start", json={"vor": 5}).json()["ergebnis"], "ok")
         laeuft = uhr.post(f"/api/uhr/spiel/{self.slot_id}/start", json={}).json()
@@ -273,6 +301,15 @@ class RouteTests(_TempDb):
         self.assertTrue(all(row[0] == "SCHIRI1 (Uhr)" for row in protokoll))
         # Danach ist das naechste Spiel dran.
         self.assertEqual(uhr.get(f"/api/uhr/feld/{self.court_id}").json()["spiel"]["id"], self.slot2_id)
+
+    def test_zuruecksetzen_weg(self):
+        uhr = self._uhr_koppeln()
+        uhr.post(f"/api/uhr/spiel/{self.slot_id}/start", json={})
+        uhr.post(f"/api/uhr/spiel/{self.slot_id}/stand", json={"a": 1, "b": 0, "basis_a": "", "basis_b": ""})
+        antwort = uhr.post(f"/api/uhr/spiel/{self.slot_id}/zuruecksetzen", json={}).json()
+        self.assertEqual(antwort["ergebnis"], "ok")
+        slot = self._slot()
+        self.assertEqual((slot["status"], slot["score_a"]), ("geplant", None))
 
     def test_konto_zeigt_und_entfernt_uhr(self):
         uhr = self._uhr_koppeln()

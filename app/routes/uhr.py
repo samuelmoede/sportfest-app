@@ -228,4 +228,16 @@ def create_router(
             conn.commit()
         return _antwort(ergebnis)
 
+    @router.post("/api/uhr/spiel/{slot_id}/zuruecksetzen")
+    def spiel_zuruecksetzen(request: Request, slot_id: int):
+        with get_conn() as conn:
+            benutzer = mit_benutzer(request, conn)
+            if benutzer is None:
+                return nicht_gekoppelt()
+            ergebnis = uhr_service.setze_zurueck(
+                conn, slot_id, protokolliere=protokoll(conn, benutzer, slot_id)
+            )
+            conn.commit()
+        return _antwort(ergebnis)
+
     return router

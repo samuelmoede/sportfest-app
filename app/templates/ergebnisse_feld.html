@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+{% from "partials/siegart.html" import siegart_wahl, siegart_zeile, siegart_skript %}
 {% macro phasen_name(s) -%}
     {%- if s.phase == "Gruppenphase" -%}
         {%- if s.gruppe %}Gruppe {{ s.gruppe }}{% else %}Gruppenphase{% endif -%}
@@ -93,12 +94,14 @@
             <button type="button" class="fa-link" data-aktion="bearbeiten" aria-expanded="false">Bearbeiten</button>
             {% endif %}
         </div>
+        {{ siegart_zeile(s) }}
         {% if s.is_draw_unresolved %}
         <p class="fa-warnung">{{ icon("triangle-alert") }} Unentschieden: Verlängerung oder Entscheidung eintragen.</p>
         {% endif %}
         {% if not s.correction_locked %}
         <div class="fa-korrektur" hidden>
             {{ spielstand(s) }}
+            {{ siegart_wahl(s) }}
             <div class="fa-knopfzeile">
                 <button type="button" class="primary" data-aktion="korrigieren">Korrektur speichern</button>
                 <button type="button" class="outline" data-aktion="abbrechen">Abbrechen</button>
@@ -167,6 +170,7 @@
             <p class="fa-warnung">{{ icon("triangle-alert") }} Unentschieden: Verlängerung oder Entscheidung eintragen.</p>
             {% endif %}
             {{ spielstand(s) }}
+            {{ siegart_wahl(s) }}
             <button type="button" class="primary fa-haupt" data-aktion="beenden">
                 Spiel beenden · <span data-endstand>{{ s.score_a or 0 }} : {{ s.score_b or 0 }}</span>
             </button>
@@ -216,6 +220,7 @@
             </div>
             <div class="fa-nachtrag" hidden>
                 {{ spielstand(s) }}
+                {{ siegart_wahl(s) }}
                 <button type="button" class="primary fa-haupt" data-aktion="beenden">
                     Ergebnis speichern · <span data-endstand>0 : 0</span>
                 </button>
@@ -1187,4 +1192,5 @@
     }, 15000);
 })();
 </script>
+{{ siegart_skript() }}
 {% endblock %}
