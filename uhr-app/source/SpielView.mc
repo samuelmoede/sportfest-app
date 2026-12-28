@@ -1,11 +1,12 @@
 // Spiel am gewaehlten Feld.
 //
-// Bedienung (fenix 6, ohne Touch) - ein Druck je Punkt, ohne Team-Auswahl:
+// Bedienung (fenix 6, ohne Touch):
 //   Spiel laeuft:
-//     HOCH     +1 fuer das linke Team (blau)
-//     RUNTER   +1 fuer das rechte Team (orange)
-//     START    Menue: Rueckgaengig, Spiel beenden, -1, Als Naechstes,
-//              Zuruecksetzen, Mehr (auch HOCH lange druecken oder ZURUECK)
+//     START    Team wechseln (gewaehltes Team gelb unterstrichen)
+//     HOCH     +1 fuer das gewaehlte Team
+//     RUNTER   -1 fuer das gewaehlte Team
+//     HOCH lange druecken oder ZURUECK: Menue (Rueckgaengig, Spiel beenden,
+//              Als Naechstes, Zuruecksetzen, Mehr)
 //   Spiel noch nicht gestartet:
 //     START        Spiel starten
 //     HOCH/RUNTER  Seite "Als Naechstes" (kommende Paarungen am Feld)
@@ -43,6 +44,7 @@ class SpielView extends WatchUi.View {
     var laedt = false;
     var fehler = null;
     var zuletztGeladen = 0;
+    var team = 0;            // 0 = Team links (A), 1 = Team rechts (B)
     var geaendert = false;   // Punkte noch nicht in der Warteschlange
     var geaendertUm = 0;
     var verlauf = [];        // fuer Rueckgaengig: [["pa", 1], ["pb", -1], ...]
@@ -248,9 +250,20 @@ class SpielView extends WatchUi.View {
         Daten.setzeSpiel(spiel);
         verlauf = [];
         verlaufFuer = spiel["id"];
+        team = 0;
         Signale.hinweis();
         $.gSync.neu("start", spiel["id"], null, null, null);
         WatchUi.requestUpdate();
+    }
+
+    function wechsleTeam() {
+        team = 1 - team;
+        WatchUi.requestUpdate();
+    }
+
+    // +1 / -1 fuer das gewaehlte Team
+    function punktGewaehlt(delta) {
+        return punkt(team == 0 ? "pa" : "pb", delta, true);
     }
 
     // schluessel: "pa" (Team links) oder "pb" (Team rechts)
@@ -277,9 +290,7 @@ class SpielView extends WatchUi.View {
         }
         geaendert = true;
         geaendertUm = Daten.jetzt();
-        if (delta > 0) {
-            Signale.tipp();
-        }
+        Signale.tipp();
         WatchUi.requestUpdate();
         return true;
     }
@@ -432,10 +443,12 @@ class SpielView extends WatchUi.View {
 
         zeichneTeams(dc, spiel, mitte, h, true);
 
-        // Tastenmarken: HOCH = +1 links (blau), RUNTER = +1 rechts (orange)
-        zeichneMarke(dc, h, WINKEL_HOCH, "+", FARBE_A);
-        zeichneMarke(dc, h, WINKEL_RUNTER, "+", FARBE_B);
-        zeichneMarke(dc, h, WINKEL_START, "...", FARBE_GRAU);
+        // Tastenmarken in der Farbe des gewaehlten Teams:
+        // HOCH = +1, RUNTER = -1, START = Team wechseln
+        var teamFarbe = team == 0 ? FARBE_A : FARBE_B;
+        zeichneMarke(dc, h, WINKEL_HOCH, "+", teamFarbe);
+        zeichneMarke(dc, h, WINKEL_RUNTER, "-", teamFarbe);
+        zeichneMarke(dc, h, WINKEL_START, "<>", FARBE_GELB);
         zeichneFuss(dc, null);
     }
 
@@ -500,6 +513,10 @@ class SpielView extends WatchUi.View {
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
         dc.setColor(FARBE_DUNKEL, Graphics.COLOR_TRANSPARENT);
         dc.fillRectangle(mitte - 1, yPunkte - 22, 2, 44);
+        // Gewaehltes Team: gelbe Linie unter den Punkten
+        var x = team == 0 ? xa : xb;
+        dc.setColor(FARBE_GELB, Graphics.COLOR_TRANSPARENT);
+        dc.fillRoundedRectangle(x - 24, yPunkte + 26, 48, 4, 2);
     }
 
     // Ring am Rand: Anteil der abgelaufenen Spielzeit, im Uhrzeigersinn ab 12 Uhr.
@@ -546,9 +563,9 @@ class SpielView extends WatchUi.View {
                 breite = h * 0.7;
             }
             dc.setColor(FARBE_B, Graphics.COLOR_TRANSPARENT);
-            dc.fillRoundedRectangle(h / 2 - breite / 2, h * 0.89 - 14, breite, 28, 14);
+            dc.fillRoundedRectangle(h / 2 - breite / 2, h * 0.905 - 13, breite, 26, 13);
             dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(h / 2, h * 0.89, Graphics.FONT_XTINY, kuerze(dc, meldung, Graphics.FONT_XTINY, breite - 12),
+            dc.drawText(h / 2, h * 0.905, Graphics.FONT_XTINY, kuerze(dc, meldung, Graphics.FONT_XTINY, breite - 12),
                 Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
             return;
         }
@@ -587,7 +604,7 @@ class SpielDelegate extends WatchUi.BehaviorDelegate {
         if (Daten.spiel() == null) {
             ansicht.lade();
         } else if (ansicht.laeuft()) {
-            zeigeMenue();
+            ansicht.wechsleTeam();
         } else {
             ansicht.starte();
         }
@@ -596,7 +613,7 @@ class SpielDelegate extends WatchUi.BehaviorDelegate {
 
     function onPreviousPage() {
         if (ansicht.laeuft()) {
-            ansicht.punkt("pa", 1, true);
+            ansicht.punktGewaehlt(1);
         } else {
             zeigeNaechste();
         }
@@ -605,7 +622,7 @@ class SpielDelegate extends WatchUi.BehaviorDelegate {
 
     function onNextPage() {
         if (ansicht.laeuft()) {
-            ansicht.punkt("pb", 1, true);
+            ansicht.punktGewaehlt(-1);
         } else {
             zeigeNaechste();
         }
@@ -641,8 +658,6 @@ class SpielDelegate extends WatchUi.BehaviorDelegate {
             }
             menue.addItem(new WatchUi.MenuItem("Spiel beenden",
                 Daten.standText(spiel["pa"], spiel["pb"]) + " speichern", :beenden, null));
-            menue.addItem(new WatchUi.MenuItem("-1 " + spiel["a"], "Punkt abziehen", :minusA, null));
-            menue.addItem(new WatchUi.MenuItem("-1 " + spiel["b"], "Punkt abziehen", :minusB, null));
         } else if (spiel != null) {
             menue.addItem(new WatchUi.MenuItem("Spiel starten", spiel["a"] + " - " + spiel["b"], :starten, null));
         }
@@ -670,9 +685,6 @@ class SpielMenueDelegate extends WatchUi.Menu2InputDelegate {
         if (id == :rueckgaengig) {
             WatchUi.popView(WatchUi.SLIDE_DOWN);
             ansicht.rueckgaengig();
-        } else if (id == :minusA || id == :minusB) {
-            WatchUi.popView(WatchUi.SLIDE_DOWN);
-            ansicht.punkt(id == :minusA ? "pa" : "pb", -1, true);
         } else if (id == :starten) {
             WatchUi.popView(WatchUi.SLIDE_DOWN);
             ansicht.starte();
