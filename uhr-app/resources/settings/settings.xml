@@ -1,0 +1,5 @@
+<settings>
+    <setting propertyKey="@Properties.serverUrl" title="@Strings.ServerUrlTitel">
+        <settingConfig type="alphaNumeric"/>
+    </setting>
+</settings>

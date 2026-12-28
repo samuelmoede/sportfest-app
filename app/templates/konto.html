@@ -58,6 +58,46 @@
     <p class="konto-ergebnis" data-test-ergebnis role="status" hidden></p>
     <p class="konto-hinweis">Tipp: „Test-Push in 15 s“ tippen, dann den Bildschirm ausschalten. So sieht man, ob die Meldung auch in der Hosentasche ankommt. iPhones vibrieren im Browser nicht; Benachrichtigungen gehen dort nur, wenn die Sportfest-App über „Zum Home-Bildschirm“ geöffnet wird.</p>
 </section>
+
+{% if darf_push %}
+<section class="panel" id="uhr">
+    <h2>Garmin-Uhr</h2>
+    <p class="konto-unterzeile">Mit der Sportfest-Uhren-App startest du Spiele, siehst die Restzeit und trägst Punkte direkt an der Uhr ein. Die Uhr sendet über das gekoppelte Handy.</p>
+    {% if uhr_meldung == "gekoppelt" %}
+    <p class="konto-ergebnis">Uhr gekoppelt. Sie meldet sich in wenigen Sekunden als {{ benutzername or "dein Konto" }} an.</p>
+    {% elif uhr_meldung == "code_falsch" %}
+    <p class="konto-ergebnis konto-ergebnis-warnung">Dieser Code ist unbekannt oder abgelaufen (10 Minuten). Auf der Uhr „Neu koppeln“ wählen und den neuen Code eingeben.</p>
+    {% elif uhr_meldung == "anmelden" %}
+    <p class="konto-ergebnis konto-ergebnis-warnung">Zum Koppeln bitte zuerst mit deinem Konto anmelden.</p>
+    {% elif uhr_meldung == "entfernt" %}
+    <p class="konto-ergebnis">Uhr entfernt. Sie kann nichts mehr senden, bis sie neu gekoppelt wird.</p>
+    {% endif %}
+    {% if benutzer_id(request) is not none %}
+    <form method="post" action="/konto/uhr" class="konto-uhr-form">
+        <label for="uhr-code">Code von der Uhr</label>
+        <div class="konto-uhr-zeile">
+            <input id="uhr-code" name="code" inputmode="numeric" autocomplete="one-time-code"
+                   pattern="[0-9 ]{6,7}" maxlength="7" placeholder="123 456" required>
+            <button type="submit" class="button primary">Uhr koppeln</button>
+        </div>
+    </form>
+    {% if uhren %}
+    <ul class="konto-uhren">
+        {% for uhr in uhren %}
+        <li>
+            <span><strong>Uhr {{ loop.index }}</strong><small>gekoppelt {{ uhr.bestaetigt_at[:16] }}{% if uhr.zuletzt_at %} · zuletzt aktiv {{ uhr.zuletzt_at[:16] }}{% endif %}</small></span>
+            <form method="post" action="/konto/uhr/{{ uhr.id }}/entfernen">
+                <button type="submit" class="button secondary">Entfernen</button>
+            </form>
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+    {% else %}
+    <p class="konto-hinweis">Zum Koppeln einer Uhr bitte mit deinem Konto anmelden.</p>
+    {% endif %}
+</section>
+{% endif %}
 </div>
 
 <style>
@@ -97,6 +137,23 @@
     background: var(--surface);
     border-radius: 6px;
 }
+.konto-ergebnis-warnung { border-left-color: var(--amber, #b45309); }
+.konto-uhr-form label { display: block; font-weight: 600; margin: 12px 0 6px; }
+.konto-uhr-zeile { display: flex; flex-wrap: wrap; gap: 8px; }
+.konto-uhr-zeile input { flex: 1 1 140px; max-width: 200px; font-size: 1.2rem; letter-spacing: 0.15em; }
+.konto-uhren { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 8px; }
+.konto-uhren li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+}
+.konto-uhren small { display: block; color: var(--muted); }
+.konto-uhren form { margin: 0; }
 .konto-hinweis, .konto-meldung { margin: 12px 0 0; font-size: 0.85rem; color: var(--muted); line-height: 1.4; }
 </style>
 
