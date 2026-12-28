@@ -30,6 +30,7 @@ from app.routes.urkunden import create_router as create_urkunden_router
 from app.routes.venues import create_router as create_venues_router
 from app.routes.wizard import create_router as create_wizard_router
 from app.routes.assistent import create_router as create_assistent_router
+from app.routes.uhr import create_router as create_uhr_router
 from app.services.navigation_service import build_navigation, nav_icon_svg
 from app.services.icon_service import icon_svg
 from app.services.web_app_service import manifest_json, manifest_version
@@ -134,6 +135,7 @@ from app.services.public_cache_service import public_cache_control
 from app.services.session_secret_service import load_or_create_session_secret
 from app.services import push_service
 from app.services import signal_einstellungen_service
+from app.services import uhr_service
 from app.services.users_service import (
     SESSION_MAX_AGE_SECONDS,
     end_user_session,
@@ -239,6 +241,8 @@ ACTION_ACCESS_RULES = (
     (re.compile(r"^/push/(?:abo|abmelden|test)$"), "referee"),
     # Mein Konto: eigene Signal-Schalter, jede angemeldete Rolle.
     (re.compile(r"^/konto/signale$"), "station_helper"),
+    # Garmin-Uhr koppeln/entfernen: wer Spiele bedienen darf (wie /slot/...).
+    (re.compile(r"^/konto/uhr(?:/\d+/entfernen)?$"), "referee"),
     (re.compile(r"^/durchsage/(?:senden|\d+/beenden)$"), "tournament_lead"),
 )
 
@@ -3447,12 +3451,17 @@ def save_slot(
 @app.get("/konto")
 def konto_page(request: Request):
     """Mein Konto: Signale beim Spiel einstellen und testen - ohne dass ein
-    Spiel laufen muss (z.B. bei der Schiri-Einweisung)."""
+    Spiel laufen muss (z.B. bei der Schiri-Einweisung). Dazu: Garmin-Uhr
+    koppeln (siehe app/routes/uhr.py)."""
+    with get_conn() as conn:
+        uhren = uhr_service.liste_uhren(conn, benutzer_id(request))
     return templates.TemplateResponse(
         request=request, name="konto.html",
         context={
             "einstellungen": get_signal_einstellungen(request),
             "push_schluessel": push_service.oeffentlicher_schluessel_text(push_schluessel()),
+            "uhren": uhren,
+            "uhr_meldung": request.query_params.get("uhr", ""),
         },
     )
 
@@ -3879,6 +3888,37 @@ app.include_router(create_competitions_router(
     competition_locations=COMPETITION_LOCATIONS,
     default_game_duration_minutes=DEFAULT_GAME_DURATION_MINUTES,
     default_changeover_duration_minutes=DEFAULT_CHANGEOVER_DURATION_MINUTES,
+))
+
+
+def uhr_spiele_und_felder():
+    """Spiele und Felder wie in der Feldansicht (/ergebnisse/feld), fuer die
+    Garmin-Uhren-App (app/routes/uhr.py)."""
+    filter_state = build_results_filter_state(
+        get_active_competitions(),
+        event_id_value="",
+        competition_id_value="",
+        event_filter_present=False,
+        today=app_now().date(),
+    )
+    visible_competition_ids = filter_state["visible_competition_ids"]
+    slots = [
+        slot for slot in get_all_slots(None)
+        if slot["competition_id"] in visible_competition_ids
+        and slot["slot_typ"] == "Spiel"
+        and slot["competition_type"] != "Sechskampf"
+    ]
+    with get_conn() as conn:
+        courts = conn.execute("SELECT * FROM courts WHERE active = 1").fetchall()
+    return slots, courts
+
+
+app.include_router(create_uhr_router(
+    jetzt=lambda: app_now().replace(tzinfo=None),
+    lade_spiele_und_felder=uhr_spiele_und_felder,
+    nach_spielende=folgephasen_automatisch_besetzen,
+    is_security_enabled=is_security_enabled,
+    benutzer_id=benutzer_id,
 ))
 
 
