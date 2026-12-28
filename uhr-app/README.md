@@ -11,23 +11,22 @@ Heimnetz (`http://192.168.178.20:8502`).
 
 ## Bedienung
 
-Ein Tastendruck je Punkt, ohne vorher ein Team zu wählen. Links steht
-Team A (blau), rechts Team B (orange); kleine Marken am Rand zeigen,
-welche Taste was macht.
+Links steht Team A (blau), rechts Team B (orange). Das gewählte Team ist
+gelb unterstrichen; kleine Marken am Rand zeigen, welche Taste was macht.
 
 | Taste | Spiel noch nicht gestartet | Spiel läuft |
 | --- | --- | --- |
-| START (oben rechts) | Spiel starten | Menü |
-| HOCH | Seite „Als Nächstes“ | +1 Punkt Team links (blau), kurze Vibration |
-| RUNTER | Seite „Als Nächstes“ | +1 Punkt Team rechts (orange), kurze Vibration |
+| START (oben rechts) | Spiel starten | Team wechseln (gelb) |
+| HOCH | Seite „Als Nächstes“ | +1 Punkt für das gewählte Team |
+| RUNTER | Seite „Als Nächstes“ | −1 Punkt für das gewählte Team |
 | HOCH lange drücken | Menü | Menü |
 | ZURÜCK | App schließen | Menü (damit die App nicht aus Versehen zugeht) |
 
-Menü bei laufendem Spiel: **Rückgängig** (letzter Punkt, z. B. „+1 6c“),
-**Spiel beenden**, **−1** je Team, **Als Nächstes**, **Spiel zurücksetzen**
-(Uhr und Ergebnis löschen, Spiel ist wieder „geplant“), **Nur Uhr
-zurücksetzen** (Stand bleibt), **Mehr** (Feld wechseln, Neu laden,
-Entkoppeln, App schließen). Beenden und Zurücksetzen fragen nach.
+Menü bei laufendem Spiel: **Rückgängig** (letzter Schritt, z. B. „+1 6c“),
+**Spiel beenden**, **Als Nächstes**, **Spiel zurücksetzen** (Uhr und
+Ergebnis löschen, Spiel ist wieder „geplant“), **Nur Uhr zurücksetzen**
+(Stand bleibt), **Mehr** (Feld wechseln, Neu laden, Entkoppeln, App
+schließen). Beenden und Zurücksetzen fragen nach.
 
 - **Zweifelderball:** Beim Beenden mit einem Sieger fragt die Uhr „Sieg 6a:
   Strohpuppe / Spieleranzahl“ und schickt die Siegart mit. In der App steht
